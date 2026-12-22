@@ -33,7 +33,12 @@ const (
 	maxBodySize      = 16 << 20
 )
 
+// liveProtocolHeaders are copied from the client. The Codex executor then replaces the
+// identity and isolates the session IDs for the selected account.
 var liveProtocolHeaders = []string{
+	"User-Agent",
+	"X-Codex-Turn-Metadata",
+	"Voice-Session-Id",
 	"OpenAI-Alpha",
 	"X-Session-Id",
 	"Session-Id",

@@ -345,6 +345,9 @@ func TestHandlerRewritesLiveCallAndSchedulesOAuth(t *testing.T) {
 	req.Header.Set("Originator", "Codex Desktop")
 	req.Header.Set("Thread-Id", "thread-123")
 	req.Header.Set("Session-Id", "session-123")
+	req.Header.Set("Voice-Session-Id", "voice-123")
+	req.Header.Set("X-Codex-Turn-Metadata", `{"thread_id":"thread-123"}`)
+	req.Header.Set("User-Agent", "Codex Desktop/0.179.0 (Mac OS 26.0; arm64)")
 	req.Header.Set("OpenAI-Alpha", "quicksilver=v2")
 	req.Header.Set("X-Oai-Attestation", "attestation-token")
 	recorder := httptest.NewRecorder()
@@ -385,11 +388,14 @@ func TestHandlerRewritesLiveCallAndSchedulesOAuth(t *testing.T) {
 		t.Fatalf("Chatgpt-Account-Id = %q, want account-123", got)
 	}
 	for header, want := range map[string]string{
-		"OpenAI-Alpha":      "quicksilver=v2",
-		"Originator":        "Codex Desktop",
-		"Session-Id":        "session-123",
-		"Thread-Id":         "thread-123",
-		"X-Oai-Attestation": "attestation-token",
+		"OpenAI-Alpha":          "quicksilver=v2",
+		"User-Agent":            "Codex Desktop/0.179.0 (Mac OS 26.0; arm64)",
+		"Voice-Session-Id":      "voice-123",
+		"X-Codex-Turn-Metadata": `{"thread_id":"thread-123"}`,
+		"Originator":            "Codex Desktop",
+		"Session-Id":            "session-123",
+		"Thread-Id":             "thread-123",
+		"X-Oai-Attestation":     "attestation-token",
 	} {
 		if got := executor.request.Header.Get(header); got != want {
 			t.Errorf("%s = %q, want %q", header, got, want)

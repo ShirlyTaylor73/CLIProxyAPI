@@ -1359,6 +1359,9 @@ oauth:
     codex:
       # Terminate and relay Codex Live WebRTC audio and DataChannel traffic in this process.
       # This requires inbound UDP reachability. Keep disabled to preserve direct media behavior.
+      # While disabled, clients exchange media with OpenAI directly, so the media IP is the client's
+      # and differs from the IP that this server uses for the account. To give both the same exit IP,
+      # enable the relay and set a proxy-url for the account.
       # On Solaris and illumos, leave this disabled: in-process media relay is unsupported.
       # Enabling it returns HTTP 503 for call setup; direct SDP forwarding and sideband work when disabled.
       live-media-relay:

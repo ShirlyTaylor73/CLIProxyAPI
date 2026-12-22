@@ -190,6 +190,10 @@ func (e *CodexExecutor) PrepareRequest(req *http.Request, auth *cliproxyauth.Aut
 		util.ApplyCustomHeadersFromAttrs(req, attrs)
 		helps.ApplyCodexIdentityToRequest(req, e.cfg, auth, clientHeaders)
 	} else {
+		// Realtime requests reach this point without the inference header builder.
+		if endpoint := codexidentity.EndpointForURL(req.URL); endpoint == codexidentity.EndpointCodex || endpoint == codexidentity.EndpointRealtime {
+			req.Header.Set("User-Agent", codexSIWCUserAgent(e.cfg))
+		}
 		util.ApplyCustomHeadersFromAttrs(req, attrs)
 	}
 	alignCodexContentEncoding(req)
