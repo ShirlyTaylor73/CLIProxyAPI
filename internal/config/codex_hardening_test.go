@@ -21,3 +21,20 @@ func TestCodexIdentityAndTLSSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexClientIDIsolationDefaultsToEnabled(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"port: 1\n": true,
+		"upstream: {codex: {isolate-client-ids: true}}\n":  true,
+		"upstream: {codex: {isolate-client-ids: false}}\n": false,
+		"codex: {isolate-client-ids: false}\n":             false,
+	} {
+		cfg, errParse := ParseConfigBytes([]byte(raw))
+		if errParse != nil {
+			t.Fatal(errParse)
+		}
+		if got := cfg.Codex.ClientIDIsolationEnabled(); got != want {
+			t.Errorf("%q: isolation = %t, want %t", raw, got, want)
+		}
+	}
+}

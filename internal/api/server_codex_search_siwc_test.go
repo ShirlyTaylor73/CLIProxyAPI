@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -99,6 +100,7 @@ func TestCodexAlphaSearchSIWCWithRealExecutor(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, testCase.path, strings.NewReader(`{"id":"siwc-search-repro","model":"gpt-6.1-sol","commands":{"search_query":[{"q":"OpenAI"}]}}`)).WithContext(ctx)
 			req.Header.Set("Authorization", "Bearer test-key")
 			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Session_id", "siwc-search-repro")
 			recorder := httptest.NewRecorder()
 			server.engine.ServeHTTP(recorder, req)
 
@@ -109,6 +111,18 @@ func TestCodexAlphaSearchSIWCWithRealExecutor(t *testing.T) {
 				t.Fatalf("upstream transport calls = %d, want 1", len(upstreamRequests))
 			}
 			upstream := upstreamRequests[0]
+			upstreamBody, errRead := io.ReadAll(upstream.Body)
+			if errRead != nil {
+				t.Fatal(errRead)
+			}
+			// The search ID is the client's session, so accounts must not share it.
+			searchID := ojson.GetBytes(upstreamBody, "id").String()
+			if isolated := searchID != "siwc-search-repro"; searchID == "" || isolated == testCase.apiKey {
+				t.Errorf("search id = %q", searchID)
+			}
+			if got := upstream.Header.Get("Session_id"); got != searchID {
+				t.Errorf("Session_id = %q, want the search id %q", got, searchID)
+			}
 			if got := upstream.URL.String(); got != testCase.wantURL {
 				t.Errorf("upstream URL = %q, want %q", got, testCase.wantURL)
 			}

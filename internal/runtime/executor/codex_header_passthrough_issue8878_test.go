@@ -46,7 +46,7 @@ func TestCodexHTTPHeaderPassthrough_Issue8878(t *testing.T) {
 				defer server.Close()
 
 				cfg := &config.Config{
-					Codex: config.CodexConfig{DisableCodexCloaking: disableCloaking},
+					Codex: config.CodexConfig{DisableCodexCloaking: disableCloaking, IsolateClientIDs: new(bool)},
 				}
 				exec := NewCodexExecutor(cfg)
 				auth := codexOAuthTestAuth(server.URL)
@@ -224,7 +224,7 @@ func TestCodexWebsocketHeaderPassthrough_Issue8878(t *testing.T) {
 		for _, nativeRequest := range []bool{false, true} {
 			t.Run(fmt.Sprintf("disable_cloaking=%t/native=%t", disableCloaking, nativeRequest), func(t *testing.T) {
 				cfg := &config.Config{
-					Codex: config.CodexConfig{DisableCodexCloaking: disableCloaking},
+					Codex: config.CodexConfig{DisableCodexCloaking: disableCloaking, IsolateClientIDs: new(bool)},
 				}
 				auth := &cliproxyauth.Auth{
 					Provider: "codex",
@@ -331,7 +331,7 @@ func TestCodexWebsocketHeaderPassthrough_Issue8878(t *testing.T) {
 		}))
 		defer server.Close()
 
-		exec := NewCodexWebsocketsExecutor(&config.Config{})
+		exec := NewCodexWebsocketsExecutor(&config.Config{Codex: config.CodexConfig{IsolateClientIDs: new(bool)}})
 		auth := codexOAuthTestAuth(server.URL)
 		clientHeaders := http.Header{
 			"Thread-Id":                     []string{"thread-ws-live"},
@@ -381,7 +381,7 @@ func TestCodexWebsocketHeaderPassthrough_Issue8878(t *testing.T) {
 		for _, nativeRequest := range []bool{false, true} {
 			t.Run(fmt.Sprintf("does_not_inject_when_absent_or_blank/disable_cloaking=%t/native=%t", disableCloaking, nativeRequest), func(t *testing.T) {
 				cfg := &config.Config{
-					Codex: config.CodexConfig{DisableCodexCloaking: disableCloaking},
+					Codex: config.CodexConfig{DisableCodexCloaking: disableCloaking, IsolateClientIDs: new(bool)},
 				}
 				auth := &cliproxyauth.Auth{
 					Provider: "codex",

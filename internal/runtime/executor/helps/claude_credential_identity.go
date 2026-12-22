@@ -222,7 +222,11 @@ func claudeAgentSessionUUID(headers http.Header, originalPayload, translatedPayl
 }
 
 func claudeDeterministicUUIDv4(seed string) string {
-	digest := sha256.Sum256([]byte(seed))
+	return uuidV4FromDigest(sha256.Sum256([]byte(seed)))
+}
+
+// uuidV4FromDigest formats the start of digest as a random-looking UUID.
+func uuidV4FromDigest(digest [sha256.Size]byte) string {
 	digest[6] = (digest[6] & 0x0f) | 0x40 // RFC 4122 Version 4
 	digest[8] = (digest[8] & 0x3f) | 0x80 // RFC 4122 Variant
 	var id uuid.UUID

@@ -508,6 +508,9 @@ func (s *Server) codexAlphaSearch(c *gin.Context) {
 		}
 		upstreamURL := "https://chatgpt.com/backend-api/codex/alpha/search"
 		requestBody := upstreamRequestBody
+		if current.AuthKind() != auth.AuthKindAPIKey {
+			requestBody = helps.NewCodexRequestRewrite(ctx, s.getConfig(), current, c.Request.Header, false).SearchBody(requestBody)
+		}
 		// API-key Alpha Search reuses normal credential-aware model resolution so
 		// CPA routing prefixes and model aliases are not forwarded upstream.
 		if current.AuthKind() == auth.AuthKindAPIKey {

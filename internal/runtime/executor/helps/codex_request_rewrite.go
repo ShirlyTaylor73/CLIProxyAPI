@@ -29,6 +29,7 @@ type CodexRequestRewrite struct {
 	websocket bool
 	authID    string
 	apiKey    string
+	ids       codexClientIDs
 }
 
 // NewCodexRequestRewrite prepares a rewrite for a ChatGPT account request.
@@ -36,6 +37,9 @@ func NewCodexRequestRewrite(ctx context.Context, cfg *config.Config, auth *clipr
 	rewrite := &CodexRequestRewrite{websocket: websocket, apiKey: APIKeyFromContext(ctx)}
 	if auth != nil {
 		rewrite.authID = auth.ID
+		if cfg == nil || cfg.Codex.ClientIDIsolationEnabled() {
+			rewrite.ids = newCodexClientIDs(auth, rewrite.apiKey)
+		}
 	}
 	if identity, ok := ResolveCodexIdentity(cfg, auth, clientHeaders); ok && identity.Rewritten {
 		rewrite.identity = identity
@@ -46,9 +50,17 @@ func NewCodexRequestRewrite(ctx context.Context, cfg *config.Config, auth *clipr
 // Body rewrites a request body or WebSocket control frame. It must run before user
 // payload rules. model is the upstream model for frames that do not name one.
 func (r *CodexRequestRewrite) Body(doc *ojson.Doc, model string) {
-	if r == nil || doc == nil || !doc.Get(codexClientMetadataPath).IsObject() {
+	if r == nil || doc == nil {
 		return
 	}
+	if key := doc.Get("prompt_cache_key"); key.Type == ojson.String {
+		SetStringIfDifferentDoc(doc, "prompt_cache_key", r.ids.named("prompt_cache_key", key.String()))
+	}
+	r.ids.inputItems(doc)
+	if !doc.Get(codexClientMetadataPath).IsObject() {
+		return
+	}
+	r.ids.fields(doc, codexClientMetadataPath)
 	if !r.websocket {
 		_ = doc.Delete(codexClientMetadataPath + "." + codexWebsocketTimingKey)
 	}
@@ -76,7 +88,21 @@ func (r *CodexRequestRewrite) Body(doc *ojson.Doc, model string) {
 	}
 }
 
-// Headers rewrites the request headers. model is the final upstream model.
+// SearchBody rewrites an Alpha Search body, whose id is the client's session.
+func (r *CodexRequestRewrite) SearchBody(body []byte) []byte {
+	if r == nil || !r.ids.enabled {
+		return body
+	}
+	doc := ojson.NewDoc(body)
+	if id := doc.Get("id"); id.Type == ojson.String {
+		SetStringIfDifferentDoc(doc, "id", r.ids.named("session_id", id.String()))
+	}
+	r.ids.inputItems(doc)
+	return doc.Bytes()
+}
+
+// Headers rewrites the request headers. model is the final upstream model, or empty when
+// the caller does not know it.
 func (r *CodexRequestRewrite) Headers(headers http.Header, model string) {
 	if r == nil || headers == nil {
 		return
@@ -87,6 +113,11 @@ func (r *CodexRequestRewrite) Headers(headers http.Header, model string) {
 	// An unknown state may belong to another account. Upstream then issues a new one.
 	if !codexTurnStates.owned(r.apiKey, r.authID, headers.Get(codexTurnStateKey)) {
 		headers.Del(codexTurnStateKey)
+	}
+	for name, values := range headers {
+		for index, value := range values {
+			values[index] = r.ids.named(name, value)
+		}
 	}
 	if raw := headers.Get(codexTurnMetadataKey); raw != "" {
 		if rewritten, ok := r.turnMetadata(raw, model); ok {
@@ -106,6 +137,7 @@ func (r *CodexRequestRewrite) turnMetadata(raw, model string) (string, bool) {
 		return "", false
 	}
 	doc := ojson.NewDocString(raw)
+	r.ids.fields(doc, "")
 	if model = strings.TrimSpace(model); model != "" && doc.Get("model").Exists() {
 		SetStringIfDifferentDoc(doc, "model", model)
 	}

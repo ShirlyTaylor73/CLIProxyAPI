@@ -218,6 +218,9 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 	if oldCfg.Codex.TLSProfile != newCfg.Codex.TLSProfile {
 		changes = append(changes, fmt.Sprintf("codex.tls-profile: %q -> %q", oldCfg.Codex.TLSProfile, newCfg.Codex.TLSProfile))
 	}
+	if oldIsolate, newIsolate := oldCfg.Codex.ClientIDIsolationEnabled(), newCfg.Codex.ClientIDIsolationEnabled(); oldIsolate != newIsolate {
+		changes = append(changes, fmt.Sprintf("codex.isolate-client-ids: %t -> %t", oldIsolate, newIsolate))
+	}
 	if oldCfg.Codex.StreamBootstrapBuffering != newCfg.Codex.StreamBootstrapBuffering {
 		changes = append(changes, fmt.Sprintf("codex.stream-bootstrap-buffering: %t -> %t", oldCfg.Codex.StreamBootstrapBuffering, newCfg.Codex.StreamBootstrapBuffering))
 	}

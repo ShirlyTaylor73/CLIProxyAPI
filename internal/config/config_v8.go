@@ -97,6 +97,7 @@ func CredentialConfigPaths() []CredentialConfigPath {
 		{"codex.disable-codex-cloaking", "upstream.codex.disable-codex-cloaking"},
 		{"codex.identity-mode", "upstream.codex.identity-mode"},
 		{"codex.tls-profile", "upstream.codex.tls-profile"},
+		{"codex.isolate-client-ids", "upstream.codex.isolate-client-ids"},
 		{"codex.stream-bootstrap-buffering", "upstream.codex.stream-bootstrap-buffering"},
 		{"codex.stream-bootstrap-timeout", "upstream.codex.stream-bootstrap-timeout"},
 		{"codex.orphan-delegation-compatibility", "upstream.codex.orphan-delegation-compatibility"},

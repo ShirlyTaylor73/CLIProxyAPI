@@ -1018,8 +1018,9 @@ func TestCodexAlphaSearchUsesPluginProviderTargetModel(t *testing.T) {
 	if got, want := executor.authIDs, []string{"codex-team-b", "codex-team-b"}; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("selected auth IDs = %v, want %v", got, want)
 	}
-	if got := string(executor.body); got != payload {
-		t.Fatalf("upstream body = %q, want original unprefixed body %q", got, payload)
+	upstreamID := ojson.GetBytes(executor.body, "id").String()
+	if got := strings.Replace(string(executor.body), upstreamID, "session-123", 1); upstreamID == "" || got != payload {
+		t.Fatalf("upstream body = %q, want original unprefixed body %q with an isolated id", executor.body, payload)
 	}
 	if got, want := len(router.requests), 2; got != want {
 		t.Fatalf("model router requests = %d, want %d", got, want)

@@ -37,6 +37,7 @@ func TestCodexTurnMetadataOnWire(t *testing.T) {
 				server := newCodexWireServer(t)
 				cfg := &config.Config{}
 				cfg.Codex.IdentityMode = tt.mode
+				cfg.Codex.IsolateClientIDs = new(bool)
 				payload := codexMetadataPayload(t, "gpt-5.4", map[string]any{
 					"x-codex-turn-metadata":              tt.metadata,
 					"originator":                         "Codex Desktop",

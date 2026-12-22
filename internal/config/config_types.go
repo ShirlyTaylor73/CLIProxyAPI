@@ -444,6 +444,9 @@ type CodexConfig struct {
 	// "codex" (default) matches the official Linux client; "chrome" keeps the older
 	// browser fingerprint as a rollback option.
 	TLSProfile string `yaml:"tls-profile,omitempty" json:"tls-profile,omitempty"`
+	// IsolateClientIDs gives each ChatGPT account its own device, session, thread and turn
+	// IDs, derived from the client's IDs. Unset means enabled.
+	IsolateClientIDs *bool `yaml:"isolate-client-ids,omitempty" json:"isolate-client-ids,omitempty"`
 	// StreamBootstrapBuffering holds back the frames that arrive before generation starts, none of
 	// which the client has seen anything from - the handshake (response.created, response.in_progress,
 	// the websocket metadata frames), keepalive heartbeats, and the *.added announcements of an item
@@ -504,6 +507,11 @@ const (
 // UsesChromeTLS reports whether the older browser fingerprint was requested.
 func (c *CodexConfig) UsesChromeTLS() bool {
 	return c != nil && strings.EqualFold(strings.TrimSpace(c.TLSProfile), CodexTLSProfileChrome)
+}
+
+// ClientIDIsolationEnabled reports whether client IDs are derived per account.
+func (c *CodexConfig) ClientIDIsolationEnabled() bool {
+	return c == nil || c.IsolateClientIDs == nil || *c.IsolateClientIDs
 }
 
 // WebsocketCompressionEnabled reports whether WebSocket compression is enabled.

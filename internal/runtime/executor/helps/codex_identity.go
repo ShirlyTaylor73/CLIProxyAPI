@@ -37,4 +37,7 @@ func ApplyCodexIdentityToRequest(req *http.Request, cfg *config.Config, auth *cl
 	if identity, ok := ResolveCodexIdentity(cfg, auth, clientHeaders); ok {
 		identity.Apply(req.Header, endpoint)
 	}
+	if endpoint == codexidentity.EndpointCodex || endpoint == codexidentity.EndpointRealtime {
+		NewCodexRequestRewrite(req.Context(), cfg, auth, clientHeaders, false).Headers(req.Header, "")
+	}
 }
