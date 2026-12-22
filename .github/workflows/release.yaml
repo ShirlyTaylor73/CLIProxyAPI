@@ -48,6 +48,8 @@ jobs:
           EOF
 
           git fetch --force --tags
+          # A fork has no upstream tags, and the notes would list the whole history.
+          git fetch --force https://github.com/router-for-me/CLIProxyAPI.git 'refs/tags/v*:refs/tags/v*'
           previous_tag=""
           if previous_tag_value="$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null)"; then
             previous_tag="$previous_tag_value"
