@@ -1133,6 +1133,8 @@ func TestSIWCBindProxyEndToEndAndValidation(t *testing.T) {
 
 			cfg := &config.Config{AuthDir: dir}
 			cfg.ProxyURL = globalProxyURL
+			// The plain-HTTP token stub needs a forwarding proxy, which only this profile uses.
+			cfg.Codex.TLSProfile = config.CodexTLSProfileChrome
 			manager := coreauth.NewManager(nil, nil, nil)
 			manager.SetConfig(cfg)
 			auth, errRegister := manager.Register(context.Background(), &coreauth.Auth{

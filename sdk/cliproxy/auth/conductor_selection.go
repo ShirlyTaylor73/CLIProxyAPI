@@ -2279,7 +2279,8 @@ func isCredentialRetryRoundStatus(status int) bool {
 }
 
 func isRequestRetryRoundError(err error) bool {
-	if err == nil {
+	// Waiting cannot repair a broken proxy setting.
+	if err == nil || isProxyConfigError(err) {
 		return false
 	}
 	if !isCredentialScopedError(err) && strings.EqualFold(strings.TrimSpace(errorCodeFromError(err)), transientTransportErrorCode) {

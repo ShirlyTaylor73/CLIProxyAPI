@@ -14,6 +14,7 @@ import (
 
 	tls "github.com/refraction-networking/utls"
 	internalcache "github.com/router-for-me/CLIProxyAPI/v8/internal/cache"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codextls"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/httpwire"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -57,16 +58,25 @@ func (b *closeConnectionBody) Close() error {
 }
 
 func newUtlsRoundTripper(proxyURL string) *utlsRoundTripper {
-	var dialer proxy.Dialer = proxy.Direct
-	if proxyURL != "" {
-		proxyDialer, mode, errBuild := proxyutil.BuildDialer(proxyURL)
-		if errBuild != nil {
-			log.Errorf("utls: failed to configure proxy dialer for %q: %v", proxyutil.Redact(proxyURL), errBuild)
-		} else if mode != proxyutil.ModeInherit && proxyDialer != nil {
-			dialer = proxyDialer
-		}
+	return &utlsRoundTripper{dialer: codextls.Dialer(proxyURL)}
+}
+
+// newCodexRoundTripper returns the transport for ChatGPT account endpoints.
+func newCodexRoundTripper(proxyURL string, cfg *config.Config) http.RoundTripper {
+	if !codextls.Enabled(cfg) {
+		return newUtlsRoundTripper(proxyURL)
 	}
-	return &utlsRoundTripper{dialer: dialer}
+	return codextls.NewHTTPTransport(CodexTLSOptions(proxyURL))
+}
+
+// CodexTLSOptions returns the shared Codex transport options, including the
+// configured TLS establishment bound carried by request contexts.
+func CodexTLSOptions(proxyURL string) codextls.Options {
+	return codextls.Options{
+		ProxyURL:               proxyURL,
+		HandshakeContext:       handshakeContext,
+		ClassifyHandshakeError: classifyHandshakeError,
+	}
 }
 
 func (t *utlsRoundTripper) createConnection(ctx context.Context, host, addr string) (*tls.UConn, error) {
@@ -459,9 +469,18 @@ type fallbackRoundTripper struct {
 	mu          sync.Mutex
 	anthropic   http.RoundTripper
 	anthropicFn func() http.RoundTripper
-	chrome      http.RoundTripper
+	codex       http.RoundTripper
 	fallback    http.RoundTripper
 	fallbackFn  func() http.RoundTripper
+	// chromeTLS keeps the older routing, which covers chatgpt.com only.
+	chromeTLS bool
+}
+
+func (f *fallbackRoundTripper) isCodexHost(host string) bool {
+	if f.chromeTLS {
+		return strings.EqualFold(host, "chatgpt.com")
+	}
+	return codextls.IsProtectedHost(host)
 }
 
 func (f *fallbackRoundTripper) anthropicRoundTripper() http.RoundTripper {
@@ -492,21 +511,21 @@ func (f *fallbackRoundTripper) RoundTrip(req *http.Request) (*http.Response, err
 	if IsAnthropicUpstreamURL(req.URL) {
 		return f.anthropicRoundTripper().RoundTrip(req)
 	}
-	if req.URL.Scheme == "https" && strings.EqualFold(req.URL.Hostname(), "chatgpt.com") {
-		return f.chrome.RoundTrip(req)
+	if req.URL.Scheme == "https" && f.isCodexHost(req.URL.Hostname()) {
+		return f.codex.RoundTrip(req)
 	}
 	return f.fallbackRoundTripper().RoundTrip(req)
 }
 
 // NewUtlsHTTPClient creates an HTTP client using provider-specific TLS
 // fingerprints for protected hosts. It uses Claude Code's native BoringSSL profile
-// for Anthropic and a Chrome profile for ChatGPT, with a standard-transport
+// for Anthropic and the official Codex profile for ChatGPT, with a standard-transport
 // fallback for other hosts.
 func NewUtlsHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, timeout time.Duration) (clientOut *http.Client) {
 	// Carry the opt-in TLS establishment bound (requests
 	// tls-handshake-timeout-seconds) on a request-scoped wrapper. This
 	// client is shared, so the bound intentionally reaches both the Claude
-	// Code Anthropic dial path and the Chrome ChatGPT/Codex dial path; the
+	// Code Anthropic dial path and the ChatGPT/Codex dial path; the
 	// standard fallback transport ignores the context value. The uTLS dial
 	// paths read it per dial, so cached per-proxy transports need no rebuild
 	// when the value changes. A disabled bound (0) leaves requests untouched.
@@ -527,16 +546,13 @@ func NewUtlsHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyau
 		ctxRoundTripper, _ = ctx.Value("cliproxy.roundtripper").(http.RoundTripper)
 	}
 
-	var chromeRT http.RoundTripper = newUtlsRoundTripper(proxyURL)
+	var codexRT http.RoundTripper = newCodexRoundTripper(proxyURL, cfg)
 	var anthropicRT http.RoundTripper = cachedClaudeCodeRoundTripper(proxyURL)
 	var standardTransport http.RoundTripper = http.DefaultTransport
 	var anthropicFn, fallbackFn func() http.RoundTripper
 	if proxyURL != "" {
 		fallbackFn = func() http.RoundTripper {
-			if transport := pooledProxyTransport(proxyURL, cfg, auth); transport != nil {
-				return transport
-			}
-			return standardTransport
+			return explicitProxyTransport(proxyURL, cfg, auth)
 		}
 		// The Anthropic path has its own TLS fingerprint, so it needs its own pool kind.
 		anthropicFn = func() http.RoundTripper {
@@ -546,7 +562,7 @@ func NewUtlsHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyau
 			return anthropicRT
 		}
 	} else if ctxRoundTripper != nil {
-		chromeRT = ctxRoundTripper
+		codexRT = ctxRoundTripper
 		anthropicRT = ctxRoundTripper
 		standardTransport = ctxRoundTripper
 	} else {
@@ -569,9 +585,10 @@ func NewUtlsHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyau
 		Transport: &fallbackRoundTripper{
 			anthropic:   anthropicRT,
 			anthropicFn: anthropicFn,
-			chrome:      chromeRT,
+			codex:       codexRT,
 			fallback:    standardTransport,
 			fallbackFn:  fallbackFn,
+			chromeTLS:   !codextls.Enabled(cfg),
 		},
 	}
 	if timeout > 0 {

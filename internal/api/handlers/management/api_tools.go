@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/xai"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codextls"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -213,7 +214,7 @@ func (h *Handler) APICall(c *gin.Context) {
 	httpClient := &http.Client{
 		Timeout: defaultAPICallTimeout,
 	}
-	httpClient.Transport = h.apiCallTransport(auth, requestProxyURL)
+	httpClient.Transport = h.outboundTransport(auth, requestProxyURL)
 
 	resp, errDo := httpClient.Do(req)
 	if errDo != nil {
@@ -863,38 +864,54 @@ func (h *Handler) authByIndex(authIndex string) *coreauth.Auth {
 	return nil
 }
 
-func (h *Handler) apiCallTransport(auth *coreauth.Auth, requestProxyURL string) http.RoundTripper {
+// apiCallProxyURL returns the highest-priority proxy setting for one management
+// request, or "" when no proxy is configured.
+func (h *Handler) apiCallProxyURL(auth *coreauth.Auth, requestProxyURL string) string {
 	if proxyStr := strings.TrimSpace(requestProxyURL); proxyStr != "" {
-		if transport := buildProxyTransport(proxyStr); transport != nil {
-			return transport
-		}
-		return directAPICallTransport()
+		return proxyStr
 	}
-
-	var proxyCandidates []string
 	if auth != nil {
 		if proxyStr := strings.TrimSpace(auth.ProxyURL); proxyStr != "" {
-			proxyCandidates = append(proxyCandidates, proxyStr)
+			return proxyStr
 		}
 		if h != nil && h.cfg != nil {
 			if proxyStr := strings.TrimSpace(proxyURLFromAPIKeyConfig(h.cfg, auth)); proxyStr != "" {
-				proxyCandidates = append(proxyCandidates, proxyStr)
+				return proxyStr
 			}
 		}
 	}
 	if h != nil && h.cfg != nil {
-		if proxyStr := strings.TrimSpace(h.cfg.ProxyURL); proxyStr != "" {
-			proxyCandidates = append(proxyCandidates, proxyStr)
-		}
+		return strings.TrimSpace(h.cfg.ProxyURL)
 	}
+	return ""
+}
 
-	for _, proxyStr := range proxyCandidates {
-		if transport := buildProxyTransport(proxyStr); transport != nil {
-			return transport
-		}
+// apiCallTransport builds the transport for one management request. An unusable
+// proxy setting fails the request instead of falling back to another route.
+func (h *Handler) apiCallTransport(auth *coreauth.Auth, requestProxyURL string) http.RoundTripper {
+	proxyURL := h.apiCallProxyURL(auth, requestProxyURL)
+	if proxyURL == "" {
+		return directAPICallTransport()
 	}
+	transport, _, errBuild := proxyutil.BuildHTTPTransport(proxyURL)
+	if errBuild != nil {
+		return proxyutil.NewErrorTransport(proxyutil.NewConfigError(proxyURL, errBuild))
+	}
+	return transport
+}
 
-	return directAPICallTransport()
+// outboundTransport is apiCallTransport plus the official Codex transport for
+// OpenAI account endpoints.
+func (h *Handler) outboundTransport(auth *coreauth.Auth, requestProxyURL string) http.RoundTripper {
+	base := h.apiCallTransport(auth, requestProxyURL)
+	var cfg *config.Config
+	if h != nil {
+		cfg = h.cfg
+	}
+	if !codextls.Enabled(cfg) {
+		return base
+	}
+	return codextls.NewRoutingTransport(codextls.Options{ProxyURL: h.apiCallProxyURL(auth, requestProxyURL)}, base)
 }
 
 func directAPICallTransport() http.RoundTripper {
@@ -1037,13 +1054,4 @@ func resolveOpenAICompatAPIKeyProxyURL(cfg *config.Config, auth *coreauth.Auth, 
 		}
 	}
 	return ""
-}
-
-func buildProxyTransport(proxyStr string) *http.Transport {
-	transport, _, errBuild := proxyutil.BuildHTTPTransport(proxyStr)
-	if errBuild != nil {
-		log.WithError(errBuild).Debug("build proxy transport failed")
-		return nil
-	}
-	return transport
 }

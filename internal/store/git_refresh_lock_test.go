@@ -41,9 +41,12 @@ func TestGitRefreshDoesNotDeadlockWithConcurrentSave(t *testing.T) {
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`{"access_token":"new-access","refresh_token":"new-grant","expires_in":3600}`))}, nil
 	})
 	t.Cleanup(func() { http.DefaultTransport = originalTransport })
+	cfg := &config.Config{AuthDir: store.AuthDir()}
+	// Only this profile sends account requests through http.DefaultTransport.
+	cfg.Codex.TLSProfile = config.CodexTLSProfileChrome
 	refreshDone := make(chan error, 1)
 	go func() {
-		_, errRefresh := executor.NewCodexExecutor(&config.Config{AuthDir: store.AuthDir()}).Refresh(codex.WithRefreshJournal(context.Background(), store), auth.Clone())
+		_, errRefresh := executor.NewCodexExecutor(cfg).Refresh(codex.WithRefreshJournal(context.Background(), store), auth.Clone())
 		refreshDone <- errRefresh
 	}()
 	<-transportEntered

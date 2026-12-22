@@ -23,6 +23,7 @@ import (
 	sdkAuth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	sdkconfig "github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 )
 
 func TestAPICallUsesRequestProxyURL(t *testing.T) {
@@ -83,32 +84,36 @@ func TestAPICallTransportDirectBypassesGlobalProxy(t *testing.T) {
 	}
 }
 
-func TestAPICallTransportInvalidAuthFallsBackToGlobalProxy(t *testing.T) {
+func TestAPICallTransportInvalidProxyFailsClosed(t *testing.T) {
 	t.Parallel()
 
-	h := &Handler{
-		cfg: &config.Config{
-			SDKConfig: sdkconfig.SDKConfig{ProxyURL: "http://global-proxy.example.com:8080"},
-		},
+	const invalidProxy = "bad-scheme://user:secret@proxy.example.com:8080"
+	cfg := &config.Config{SDKConfig: sdkconfig.SDKConfig{ProxyURL: "http://global-proxy.example.com:8080"}}
+	tests := []struct {
+		name         string
+		cfg          *config.Config
+		authProxy    string
+		requestProxy string
+	}{
+		{name: "credential proxy", cfg: cfg, authProxy: invalidProxy},
+		{name: "request proxy", cfg: cfg, authProxy: "http://credential-proxy.example.com:8080", requestProxy: invalidProxy},
+		{name: "global proxy", cfg: &config.Config{SDKConfig: sdkconfig.SDKConfig{ProxyURL: invalidProxy}}},
 	}
-
-	transport := h.apiCallTransport(&coreauth.Auth{ProxyURL: "bad-value"}, "")
-	httpTransport, ok := transport.(*http.Transport)
-	if !ok {
-		t.Fatalf("transport type = %T, want *http.Transport", transport)
-	}
-
-	req, errRequest := http.NewRequest(http.MethodGet, "https://example.com", nil)
-	if errRequest != nil {
-		t.Fatalf("http.NewRequest returned error: %v", errRequest)
-	}
-
-	proxyURL, errProxy := httpTransport.Proxy(req)
-	if errProxy != nil {
-		t.Fatalf("httpTransport.Proxy returned error: %v", errProxy)
-	}
-	if proxyURL == nil || proxyURL.String() != "http://global-proxy.example.com:8080" {
-		t.Fatalf("proxy URL = %v, want http://global-proxy.example.com:8080", proxyURL)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := &Handler{cfg: tt.cfg}
+			for _, target := range []string{"https://example.com", "https://chatgpt.com/backend-api/wham/usage"} {
+				client := &http.Client{Transport: h.outboundTransport(&coreauth.Auth{ProxyURL: tt.authProxy}, tt.requestProxy)}
+				_, errGet := client.Get(target)
+				if _, ok := errors.AsType[*proxyutil.ConfigError](errGet); !ok {
+					t.Fatalf("%s error = %v, want ConfigError", target, errGet)
+				}
+				if strings.Contains(errGet.Error(), "secret") {
+					t.Fatalf("error exposes the proxy password: %v", errGet)
+				}
+			}
+		})
 	}
 }
 
@@ -139,26 +144,6 @@ func TestAPICallTransportRequestProxyOverridesCredentialAndGlobalProxy(t *testin
 	}
 	if proxyURL == nil || proxyURL.String() != "http://request-proxy.example.com:8080" {
 		t.Fatalf("proxy URL = %v, want http://request-proxy.example.com:8080", proxyURL)
-	}
-}
-
-func TestAPICallTransportInvalidRequestProxyDoesNotFallBack(t *testing.T) {
-	t.Parallel()
-
-	h := &Handler{
-		cfg: &config.Config{
-			SDKConfig: sdkconfig.SDKConfig{ProxyURL: "http://global-proxy.example.com:8080"},
-		},
-	}
-	auth := &coreauth.Auth{ProxyURL: "http://credential-proxy.example.com:8080"}
-
-	transport := h.apiCallTransport(auth, "bad-value")
-	httpTransport, ok := transport.(*http.Transport)
-	if !ok {
-		t.Fatalf("transport type = %T, want *http.Transport", transport)
-	}
-	if httpTransport.Proxy != nil {
-		t.Fatal("expected invalid request proxy to avoid lower-priority proxy settings")
 	}
 }
 

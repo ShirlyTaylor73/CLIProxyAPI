@@ -28,9 +28,24 @@ func NewOrderedRequestConn(conn net.Conn, order RequestHeaderOrder) net.Conn {
 	return &orderedRequestConn{Conn: conn, order: order}
 }
 
+// ClientHeaderLayout returns the headers that open and close one HTTP/1.1 request
+// of a client that writes lowercase names. Listed names are written exactly as
+// given; unlisted headers are lowercased and placed between the two groups.
+type ClientHeaderLayout func(method, requestTarget string) (leading, trailing []string)
+
+// NewClientRequestConn wraps conn and rewrites request headers to layout.
+// Header values and body bytes remain intact.
+func NewClientRequestConn(conn net.Conn, layout ClientHeaderLayout) net.Conn {
+	if conn == nil || layout == nil {
+		return conn
+	}
+	return &orderedRequestConn{Conn: conn, layout: layout}
+}
+
 type orderedRequestConn struct {
 	net.Conn
-	order RequestHeaderOrder
+	order  RequestHeaderOrder
+	layout ClientHeaderLayout
 
 	mu            sync.Mutex
 	header        []byte
@@ -104,7 +119,7 @@ func (c *orderedRequestConn) Write(p []byte) (int, error) {
 		c.header = nil
 		currentHeaderBytes := min(len(remaining), max(0, headerEnd-previousHeaderLength))
 
-		ordered, contentLength, chunked := orderRequestHeader(header, c.order)
+		ordered, contentLength, chunked := orderRequestHeader(header, c.order, c.layout)
 		if _, errWrite := writeAll(c.Conn, ordered); errWrite != nil {
 			// All caller bytes were accepted into the wrapper before the transformed
 			// header write failed. Return the full input count with the terminal
@@ -122,7 +137,7 @@ func (c *orderedRequestConn) Write(p []byte) (int, error) {
 	return originalLength, nil
 }
 
-func orderRequestHeader(header []byte, order RequestHeaderOrder) ([]byte, int64, bool) {
+func orderRequestHeader(header []byte, order RequestHeaderOrder, layout ClientHeaderLayout) ([]byte, int64, bool) {
 	lines := bytes.Split(header[:len(header)-len("\r\n\r\n")], []byte("\r\n"))
 	if len(lines) == 0 {
 		return header, 0, false
@@ -132,8 +147,13 @@ func orderRequestHeader(header []byte, order RequestHeaderOrder) ([]byte, int64,
 		return header, requestContentLength(lines[1:]), requestUsesChunkedEncoding(lines[1:])
 	}
 
-	desired := order(requestParts[0], requestParts[1])
-	if len(desired) == 0 {
+	var desired, trailing []string
+	if layout != nil {
+		desired, trailing = layout(requestParts[0], requestParts[1])
+	} else {
+		desired = order(requestParts[0], requestParts[1])
+	}
+	if layout == nil && len(desired) == 0 {
 		return header, requestContentLength(lines[1:]), requestUsesChunkedEncoding(lines[1:])
 	}
 
@@ -141,28 +161,31 @@ func orderRequestHeader(header []byte, order RequestHeaderOrder) ([]byte, int64,
 	used := make([]bool, len(headerLines))
 	orderedLines := make([][]byte, 0, len(lines))
 	orderedLines = append(orderedLines, lines[0])
-	for _, name := range desired {
-		for index, line := range headerLines {
-			if used[index] || !headerLineNamed(line, name) {
-				continue
+	collect := func(names []string) [][]byte {
+		var collected [][]byte
+		for _, name := range names {
+			for index, line := range headerLines {
+				if used[index] || !headerLineNamed(line, name) {
+					continue
+				}
+				collected = append(collected, renameHeaderLine(line, name))
+				used[index] = true
 			}
-			colon := bytes.IndexByte(line, ':')
-			if colon > 0 && name != "" {
-				rewritten := make([]byte, 0, len(name)+len(line)-colon)
-				rewritten = append(rewritten, name...)
-				rewritten = append(rewritten, line[colon:]...)
-				orderedLines = append(orderedLines, rewritten)
-			} else {
-				orderedLines = append(orderedLines, line)
-			}
-			used[index] = true
 		}
+		return collected
 	}
+	orderedLines = append(orderedLines, collect(desired)...)
+	trailingLines := collect(trailing)
 	for index, line := range headerLines {
-		if !used[index] {
-			orderedLines = append(orderedLines, line)
+		if used[index] {
+			continue
 		}
+		if colon := bytes.IndexByte(line, ':'); layout != nil && colon > 0 {
+			line = renameHeaderLine(line, strings.ToLower(string(line[:colon])))
+		}
+		orderedLines = append(orderedLines, line)
 	}
+	orderedLines = append(orderedLines, trailingLines...)
 
 	var output bytes.Buffer
 	for _, line := range orderedLines {
@@ -171,6 +194,16 @@ func orderRequestHeader(header []byte, order RequestHeaderOrder) ([]byte, int64,
 	}
 	output.WriteString("\r\n")
 	return output.Bytes(), requestContentLength(headerLines), requestUsesChunkedEncoding(headerLines)
+}
+
+func renameHeaderLine(line []byte, name string) []byte {
+	colon := bytes.IndexByte(line, ':')
+	if colon <= 0 || name == "" {
+		return line
+	}
+	renamed := make([]byte, 0, len(name)+len(line)-colon)
+	renamed = append(renamed, name...)
+	return append(renamed, line[colon:]...)
 }
 
 func headerLineNamed(line []byte, name string) bool {

@@ -17,6 +17,7 @@ import (
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codextls"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	log "github.com/sirupsen/logrus"
@@ -52,25 +53,32 @@ func NewCodexAuth(cfg *config.Config) *CodexAuth {
 // proxyURL takes precedence over cfg.ProxyURL when non-empty.
 func NewCodexAuthWithProxyURL(cfg *config.Config, proxyURL string) *CodexAuth {
 	effectiveProxyURL := strings.TrimSpace(proxyURL)
-	var sdkCfg config.SDKConfig
 	agentNameHint := SIWCAgentNameHint
 	if cfg != nil {
-		sdkCfg = cfg.SDKConfig
 		if effectiveProxyURL == "" {
 			effectiveProxyURL = strings.TrimSpace(cfg.ProxyURL)
 		}
 		agentNameHint = cfg.Codex.EffectiveSignInWithChatGPTIdentifier()
 	}
-	sdkCfg.ProxyURL = effectiveProxyURL
 	var journal RefreshJournal
 	if cfg != nil && strings.TrimSpace(cfg.AuthDir) != "" {
 		journal = &FileRefreshJournal{Dir: cfg.AuthDir}
 	}
 	return &CodexAuth{
-		httpClient:        util.SetProxy(&sdkCfg, &http.Client{}),
+		httpClient:        NewAccountHTTPClient(cfg, effectiveProxyURL),
 		siwcAgentNameHint: agentNameHint,
 		refreshJournal:    journal,
 	}
+}
+
+// NewAccountHTTPClient returns the client for auth.openai.com account endpoints. It
+// uses the official Codex transport unless cfg selects the older TLS profile, and an
+// unusable proxy setting fails requests before anything is sent.
+func NewAccountHTTPClient(cfg *config.Config, proxyURL string) *http.Client {
+	if codextls.Enabled(cfg) {
+		return &http.Client{Transport: codextls.NewHTTPTransport(codextls.Options{ProxyURL: proxyURL})}
+	}
+	return util.SetProxy(&config.SDKConfig{ProxyURL: proxyURL}, &http.Client{})
 }
 
 // GenerateAuthURL creates the OAuth authorization URL with PKCE (Proof Key for Code Exchange).

@@ -75,6 +75,9 @@ func TestDoSIWCBindReusesSavedRegistration(t *testing.T) {
 					t.Error(errClose)
 				}
 			})
+			cfg := &config.Config{AuthDir: dir}
+			// Only this profile sends account requests through http.DefaultTransport.
+			cfg.Codex.TLSProfile = config.CodexTLSProfileChrome
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
@@ -83,7 +86,7 @@ func TestDoSIWCBindReusesSavedRegistration(t *testing.T) {
 						t.Error(errClose)
 					}
 				}()
-				DoSIWCBind(&config.Config{AuthDir: dir}, path, &LoginOptions{NoBrowser: true, CallbackPort: port})
+				DoSIWCBind(cfg, path, &LoginOptions{NoBrowser: true, CallbackPort: port})
 			}()
 			scanner := bufio.NewScanner(reader)
 			foundURL := false

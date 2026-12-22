@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -162,37 +163,45 @@ func TestRefreshTokens_DeduplicatesConcurrentRefreshAcrossInstances(t *testing.T
 	}
 }
 
-func TestNewCodexAuthWithProxyURL_OverrideDirectDisablesProxy(t *testing.T) {
-	cfg := &config.Config{SDKConfig: config.SDKConfig{ProxyURL: "http://proxy.example.com:8080"}}
-	auth := NewCodexAuthWithProxyURL(cfg, "direct")
-
-	transport, ok := auth.httpClient.Transport.(*http.Transport)
-	if !ok || transport == nil {
-		t.Fatalf("expected http.Transport, got %T", auth.httpClient.Transport)
+func TestNewCodexAuthWithProxyURLPrecedence(t *testing.T) {
+	newProxy := func(t *testing.T) (string, *atomic.Int32) {
+		t.Helper()
+		var connects atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodConnect && r.Host == "127.0.0.1:1" {
+				connects.Add(1)
+			}
+			w.WriteHeader(http.StatusBadGateway)
+		}))
+		t.Cleanup(server.Close)
+		return server.URL, &connects
 	}
-	if transport.Proxy != nil {
-		t.Fatal("expected direct transport to disable proxy function")
-	}
-}
-
-func TestNewCodexAuthWithProxyURL_OverrideProxyTakesPrecedence(t *testing.T) {
-	cfg := &config.Config{SDKConfig: config.SDKConfig{ProxyURL: "http://global.example.com:8080"}}
-	auth := NewCodexAuthWithProxyURL(cfg, "http://override.example.com:8081")
-
-	transport, ok := auth.httpClient.Transport.(*http.Transport)
-	if !ok || transport == nil {
-		t.Fatalf("expected http.Transport, got %T", auth.httpClient.Transport)
-	}
-	req, errReq := http.NewRequest(http.MethodGet, "https://example.com", nil)
-	if errReq != nil {
-		t.Fatalf("new request: %v", errReq)
-	}
-	proxyURL, errProxy := transport.Proxy(req)
-	if errProxy != nil {
-		t.Fatalf("proxy func: %v", errProxy)
-	}
-	if proxyURL == nil || proxyURL.String() != "http://override.example.com:8081" {
-		t.Fatalf("proxy URL = %v, want http://override.example.com:8081", proxyURL)
+	for _, tt := range []struct {
+		name         string
+		direct       bool
+		wantOverride int32
+	}{
+		{name: "override proxy", wantOverride: 1},
+		{name: "direct", direct: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			globalURL, globalConnects := newProxy(t)
+			overrideURL, overrideConnects := newProxy(t)
+			if tt.direct {
+				overrideURL = "direct"
+			}
+			cfg := &config.Config{SDKConfig: config.SDKConfig{ProxyURL: globalURL}}
+			auth := NewCodexAuthWithProxyURL(cfg, overrideURL)
+			if _, errGet := auth.httpClient.Get("https://127.0.0.1:1/oauth/token"); errGet == nil {
+				t.Fatal("expected the unreachable upstream to fail")
+			}
+			if got := globalConnects.Load(); got != 0 {
+				t.Fatalf("global proxy tunnels = %d, want 0", got)
+			}
+			if got := overrideConnects.Load(); got != tt.wantOverride {
+				t.Fatalf("override proxy tunnels = %d, want %d", got, tt.wantOverride)
+			}
+		})
 	}
 }
 

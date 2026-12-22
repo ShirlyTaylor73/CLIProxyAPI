@@ -444,7 +444,7 @@ func (h *Handler) executeQuotaProbe(c *gin.Context, auth *coreauth.Auth, probe m
 	}
 
 	client := &http.Client{
-		Transport: h.apiCallTransport(auth, ""),
+		Transport: h.outboundTransport(auth, ""),
 	}
 
 	resp, errDo := client.Do(req)

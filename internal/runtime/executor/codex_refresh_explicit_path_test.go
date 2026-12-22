@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	sdkauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
@@ -29,7 +28,7 @@ func TestCodexRefreshWithExplicitFilePathStore(t *testing.T) {
 	t.Cleanup(func() { http.DefaultTransport = original })
 	store := sdkauth.NewFileTokenStore()
 	manager := cliproxyauth.NewManager(store, nil, nil)
-	manager.RegisterExecutor(NewCodexExecutor(&config.Config{AuthDir: dir}))
+	manager.RegisterExecutor(NewCodexExecutor(stubbedTransportConfig(dir)))
 	auth := &cliproxyauth.Auth{ID: path, FileName: path, Provider: "codex", Status: cliproxyauth.StatusActive, Attributes: map[string]string{cliproxyauth.AttributePath: path}, Metadata: map[string]any{"access_token": "valid", "refresh_token": "explicit-file-grant", "expired": "2099-01-01T00:00:00Z"}}
 	if _, errRegister := manager.Register(context.Background(), auth); errRegister != nil {
 		t.Fatal(errRegister)

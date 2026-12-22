@@ -13,7 +13,6 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	codexauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
@@ -54,7 +53,7 @@ func TestCodexExecutorSIWCRetainsRotatedTokensWhenScopeIsOmitted(t *testing.T) {
 	if errWrite := codexauth.WriteJSONFileAtomic(path, initial); errWrite != nil {
 		t.Fatal(errWrite)
 	}
-	executor := NewCodexExecutor(&config.Config{AuthDir: dir})
+	executor := NewCodexExecutor(stubbedTransportConfig(dir))
 	metadata := initial
 	for wantCycle := 1; wantCycle <= 2; wantCycle++ {
 		auth := &cliproxyauth.Auth{ID: "codex.json", FileName: "codex.json", Provider: "codex", Metadata: metadata}
@@ -104,7 +103,7 @@ func TestCodexExecutorSIWCExplicitRefreshHonorsServerWindow(t *testing.T) {
 					"earliest_refresh_at": time.Now().Add(time.Hour).Format(time.RFC3339),
 				},
 			}}
-			if _, errRefresh := NewCodexExecutor(&config.Config{}).Refresh(ctx, auth); errRefresh != nil {
+			if _, errRefresh := NewCodexExecutor(stubbedTransportConfig("")).Refresh(ctx, auth); errRefresh != nil {
 				t.Fatalf("refresh before the server window: %v", errRefresh)
 			}
 			if calls != 0 {

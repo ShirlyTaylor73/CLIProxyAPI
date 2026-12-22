@@ -494,6 +494,11 @@ upstream:
     websocket-compression: true
     # Disable forcing the official Codex User-Agent and Originator headers on HTTP/SSE and WebSocket requests.
     disable-codex-cloaking: false
+    # TLS and HTTP wire format for chatgpt.com, auth.openai.com, and Codex Realtime.
+    # "codex" (default) matches the official Linux client: HTTP/1.1 without ALPN.
+    # "chrome" restores the older browser fingerprint and HTTP/2.
+    # Either way, an unusable proxy-url now fails the request instead of connecting directly.
+    tls-profile: codex
     # Hold back the frames that carry nothing the client has seen - the handshake (response.created,
     # response.in_progress, the websocket metadata frames), keepalive heartbeats, and the *.added
     # announcements of an item or part that is still empty - until the upstream emits its first

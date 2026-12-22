@@ -435,6 +435,10 @@ type CodexConfig struct {
 	UpstreamRequestCompressionMinBytes int `yaml:"upstream-request-compression-min-bytes,omitempty" json:"upstream-request-compression-min-bytes,omitempty"`
 	// DisableCodexCloaking disables forcing the official Codex identity headers on HTTP/SSE and WebSocket requests.
 	DisableCodexCloaking bool `yaml:"disable-codex-cloaking" json:"disable-codex-cloaking"`
+	// TLSProfile selects the TLS and HTTP wire format used for OpenAI account endpoints.
+	// "codex" (default) matches the official Linux client; "chrome" keeps the older
+	// browser fingerprint as a rollback option.
+	TLSProfile string `yaml:"tls-profile,omitempty" json:"tls-profile,omitempty"`
 	// StreamBootstrapBuffering holds back the frames that arrive before generation starts, none of
 	// which the client has seen anything from - the handshake (response.created, response.in_progress,
 	// the websocket metadata frames), keepalive heartbeats, and the *.added announcements of an item
@@ -477,6 +481,17 @@ type CodexConfig struct {
 	// for Codex Sign in with ChatGPT (SIWC) OAuth authorization and API requests.
 	// Defaults to "CLIProxyAPI".
 	SignInWithChatGPTIdentifier string `yaml:"signin-with-chatgpt-identifier,omitempty" json:"signin-with-chatgpt-identifier,omitempty"`
+}
+
+// Values accepted by CodexConfig.TLSProfile.
+const (
+	CodexTLSProfileCodex  = "codex"
+	CodexTLSProfileChrome = "chrome"
+)
+
+// UsesChromeTLS reports whether the older browser fingerprint was requested.
+func (c *CodexConfig) UsesChromeTLS() bool {
+	return c != nil && strings.EqualFold(strings.TrimSpace(c.TLSProfile), CodexTLSProfileChrome)
 }
 
 // WebsocketCompressionEnabled reports whether WebSocket compression is enabled.

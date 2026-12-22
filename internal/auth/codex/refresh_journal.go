@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codextls"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 )
 
 // RefreshJournal records consumption before sending a refresh grant. Claims never
@@ -422,7 +424,8 @@ func cloneIsolatedRefreshTransport(base http.RoundTripper, activeConn *atomic.Po
 	}
 	cloned := baseTransport.Clone()
 	// Refresh requests must not reuse stale idle connections from the shared pool.
-	cloned.DisableKeepAlives = true
+	// A negative idle limit already guarantees that without sending "Connection: close".
+	cloned.DisableKeepAlives = cloned.MaxIdleConnsPerHost >= 0
 
 	// Preserve custom TLS dialers and HTTP/2-only configs verbatim: wrapping a custom
 	// *tls.Conn breaks net/http's ALPN type assertion and counts plaintext rather than
@@ -489,6 +492,9 @@ func isTypedPreConnectRefreshError(err error) bool {
 	if err == nil {
 		return false
 	}
+	if _, invalidProxy := errors.AsType[*proxyutil.ConfigError](err); invalidProxy {
+		return true
+	}
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) && dnsErr != nil {
 		return true
@@ -533,7 +539,14 @@ func (o *CodexAuth) doRefreshRequest(req *http.Request) (*http.Response, error) 
 				}
 			},
 		}
-		req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+		refreshCtx := httptrace.WithClientTrace(req.Context(), trace)
+		// The Codex transport performs TLS itself, so it reports its raw connection here.
+		refreshCtx = codextls.WithConnObserver(refreshCtx, func(conn net.Conn) net.Conn {
+			tracked := &refreshCountingConn{Conn: conn}
+			activeConn.Store(tracked)
+			return tracked
+		})
+		req = req.WithContext(refreshCtx)
 	}
 	var client http.Client
 	if o != nil && o.httpClient != nil {

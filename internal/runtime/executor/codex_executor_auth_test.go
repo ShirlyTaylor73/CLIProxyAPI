@@ -19,7 +19,9 @@ import (
 	"github.com/MoeForge/moego/json"
 
 	"github.com/gorilla/websocket"
+	utls "github.com/refraction-networking/utls"
 	codexauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codextls"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	fileauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -42,6 +44,14 @@ func makeTestCodexRefreshJWT(planType, accountID string) string {
 	payloadBytes, _ := json.Marshal(claimsMap)
 	claims := base64.RawURLEncoding.EncodeToString(payloadBytes)
 	return header + "." + claims + "."
+}
+
+// stubbedTransportConfig selects the TLS profile that still sends account requests
+// through http.DefaultTransport, for tests that replace it.
+func stubbedTransportConfig(authDir string) *config.Config {
+	cfg := &config.Config{AuthDir: authDir}
+	cfg.Codex.TLSProfile = config.CodexTLSProfileChrome
+	return cfg
 }
 
 func startCodexMockOAuthServers(t *testing.T, idToken string) (proxyURL string, teardown func()) {
@@ -101,6 +111,7 @@ func startCodexMockOAuthServers(t *testing.T, idToken string) (proxyURL string, 
 	}))
 
 	// Allow self-signed cert for the mock TLS server in HTTP transport
+	restoreTLS := codextls.OverrideTLSConfigForTest(&utls.Config{InsecureSkipVerify: true})
 	origTransport := http.DefaultTransport
 	http.DefaultTransport = &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
@@ -108,6 +119,7 @@ func startCodexMockOAuthServers(t *testing.T, idToken string) (proxyURL string, 
 
 	teardown = func() {
 		http.DefaultTransport = origTransport
+		restoreTLS()
 		mockProxy.Close()
 		mockAuthServer.Close()
 	}
@@ -392,12 +404,14 @@ func startDualCodexAndSIWCMockOAuthServer(t *testing.T, idToken string, failSIWC
 		http.Error(w, "proxy only supports CONNECT", http.StatusBadRequest)
 	}))
 
+	restoreTLS := codextls.OverrideTLSConfigForTest(&utls.Config{InsecureSkipVerify: true})
 	origTransport := http.DefaultTransport
 	http.DefaultTransport = &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 	}
 	teardown = func() {
 		http.DefaultTransport = origTransport
+		restoreTLS()
 		mockProxy.Close()
 		mockAuthServer.Close()
 	}
@@ -1899,7 +1913,7 @@ func TestCodexMockOAuthProxyPreservesBufferedClientHello(t *testing.T) {
 		defer teardown()
 		installBufferedDial(t)
 
-		executor := NewCodexExecutor(&config.Config{AuthDir: t.TempDir()})
+		executor := NewCodexExecutor(stubbedTransportConfig(t.TempDir()))
 		auth := &cliproxyauth.Auth{
 			ID:       "codex-buffered-hello-single",
 			Provider: "codex",
@@ -1921,7 +1935,7 @@ func TestCodexMockOAuthProxyPreservesBufferedClientHello(t *testing.T) {
 		defer teardown()
 		installBufferedDial(t)
 
-		executor := NewCodexExecutor(&config.Config{AuthDir: t.TempDir()})
+		executor := NewCodexExecutor(stubbedTransportConfig(t.TempDir()))
 		auth := &cliproxyauth.Auth{
 			ID:       "codex-buffered-hello-dual",
 			Provider: "codex",

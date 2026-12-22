@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -45,12 +46,8 @@ func NewProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *clip
 
 	// Priority 1 & 2: Explicit proxy URL takes precedence over context RoundTripper.
 	if proxyURL != "" {
-		if transport := pooledProxyTransport(proxyURL, cfg, auth); transport != nil {
-			httpClient.Transport = transport
-			return httpClient
-		}
-		// If proxy setup failed, log and fall through to context RoundTripper
-		log.Debugf("failed to setup proxy from URL: %s, falling back to context transport", proxyutil.Redact(proxyURL))
+		httpClient.Transport = explicitProxyTransport(proxyURL, cfg, auth)
+		return httpClient
 	}
 
 	// Priority 3: Use RoundTripper from context (typically from RoundTripperFor)
@@ -652,6 +649,19 @@ func effectiveProxyURL(ctx context.Context, cfg *config.Config, auth *cliproxyau
 		return strings.TrimSpace(cfg.ProxyURL)
 	}
 	return ""
+}
+
+// explicitProxyTransport returns the transport for a configured proxy setting. An
+// unusable setting fails every request instead of silently connecting directly.
+func explicitProxyTransport(proxyURL string, cfg *config.Config, auth *cliproxyauth.Auth) http.RoundTripper {
+	if transport := pooledProxyTransport(proxyURL, cfg, auth); transport != nil {
+		return transport
+	}
+	_, _, errBuild := proxyutil.BuildHTTPTransport(proxyURL)
+	if errBuild == nil {
+		errBuild = errors.New("proxy transport is unavailable")
+	}
+	return proxyutil.NewErrorTransport(proxyutil.NewConfigError(proxyURL, errBuild))
 }
 
 // buildProxyTransport creates an HTTP transport configured for the given proxy URL.

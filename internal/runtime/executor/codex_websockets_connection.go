@@ -15,6 +15,7 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gorilla/websocket"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codextls"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
@@ -35,6 +36,9 @@ func (e *CodexWebsocketsExecutor) dialCodexWebsocket(ctx context.Context, auth *
 	dialer := newProxyAwareWebsocketDialer(ctx, e.cfg, auth)
 	dialer.HandshakeTimeout = codexResponsesWebsocketHandshakeTO
 	dialer.EnableCompression = true
+	if parsed, errParse := url.Parse(wsURL); errParse == nil && codextls.Enabled(e.cfg) && codextls.IsProtectedHost(parsed.Hostname()) {
+		codextls.ConfigureWebsocketDialer(dialer, helps.CodexTLSOptions(executionProxyURL(ctx, e.cfg, auth)))
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -296,8 +300,7 @@ func newProxyAwareWebsocketDialer(ctx context.Context, cfg *config.Config, auth 
 
 	setting, errParse := proxyutil.Parse(proxyURL)
 	if errParse != nil {
-		log.Errorf("codex websockets executor: %v", errParse)
-		return dialer
+		return failWebsocketDialer(dialer, proxyURL, errParse)
 	}
 
 	switch setting.Mode {
@@ -319,8 +322,7 @@ func newProxyAwareWebsocketDialer(ctx context.Context, cfg *config.Config, auth 
 		}
 		socksDialer, errSOCKS5 := proxy.SOCKS5("tcp", setting.URL.Host, proxyAuth, proxy.Direct)
 		if errSOCKS5 != nil {
-			log.Errorf("codex websockets executor: create SOCKS5 dialer failed: %v", errSOCKS5)
-			return dialer
+			return failWebsocketDialer(dialer, proxyURL, errSOCKS5)
 		}
 		dialer.Proxy = nil
 		dialer.NetDialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -338,9 +340,19 @@ func newProxyAwareWebsocketDialer(ctx context.Context, cfg *config.Config, auth 
 	case "http", "https":
 		dialer.Proxy = http.ProxyURL(setting.URL)
 	default:
-		log.Errorf("codex websockets executor: unsupported proxy scheme: %s", setting.URL.Scheme)
+		return failWebsocketDialer(dialer, proxyURL, fmt.Errorf("unsupported proxy scheme %q", setting.URL.Scheme))
 	}
 
+	return dialer
+}
+
+// failWebsocketDialer rejects every dial, because connecting without the configured
+// proxy would expose the host address.
+func failWebsocketDialer(dialer *websocket.Dialer, proxyURL string, cause error) *websocket.Dialer {
+	errConfig := proxyutil.NewConfigError(proxyURL, cause)
+	log.Errorf("websocket dialer: %v", errConfig)
+	dialer.Proxy = nil
+	dialer.NetDialContext = func(context.Context, string, string) (net.Conn, error) { return nil, errConfig }
 	return dialer
 }
 

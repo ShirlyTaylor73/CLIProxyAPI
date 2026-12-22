@@ -31,6 +31,7 @@ import (
 	internalutil "github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 )
 
 var quotaCooldownDisabled atomic.Bool
@@ -4798,6 +4799,12 @@ func isConfiguredTLSHandshakeTimeoutError(err error) bool {
 	return cliproxyexecutor.IsConfiguredTLSHandshakeTimeoutError(err)
 }
 
+// isProxyConfigError reports a proxy setting that failed before any connection.
+func isProxyConfigError(err error) bool {
+	_, ok := errors.AsType[*proxyutil.ConfigError](err)
+	return ok
+}
+
 // isTransientTransportError reports pre-HTTP dial/TLS/DNS/reset failures that
 // should retry under request-retry without cooling the selected credential.
 func isTransientTransportError(err error) bool {
@@ -4808,7 +4815,9 @@ func isTransientTransportError(err error) bool {
 	if statusCodeFromError(err) != 0 {
 		return false
 	}
-	if isConfiguredTLSHandshakeTimeoutError(err) {
+	// A broken proxy setting is a local fault: another credential may still work,
+	// and cooling credentials would keep the pool down after the setting is fixed.
+	if isConfiguredTLSHandshakeTimeoutError(err) || isProxyConfigError(err) {
 		return true
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

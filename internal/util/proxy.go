@@ -21,7 +21,10 @@ func SetProxy(cfg *config.SDKConfig, httpClient *http.Client) *http.Client {
 
 	transport, _, errBuild := proxyutil.BuildHTTPTransport(cfg.ProxyURL)
 	if errBuild != nil {
+		// Fail closed: a client without the configured proxy would expose the host address.
 		log.Errorf("%v", errBuild)
+		httpClient.Transport = proxyutil.NewErrorTransport(proxyutil.NewConfigError(cfg.ProxyURL, errBuild))
+		return httpClient
 	}
 	if transport != nil {
 		httpClient.Transport = transport

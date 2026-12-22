@@ -84,6 +84,8 @@ func TestCodexSIWCRecoveryPreservesRequestPartition(t *testing.T) {
 			t.Cleanup(func() { http.DefaultTransport = originalTransport })
 
 			cfg := &config.Config{AuthDir: t.TempDir()}
+			// Only this profile sends account requests through http.DefaultTransport.
+			cfg.Codex.TLSProfile = config.CodexTLSProfileChrome
 			manager := coreauth.NewManager(nil, &coreauth.RoundRobinSelector{}, nil)
 			manager.SetRetryConfig(0, 0, 0)
 			manager.RegisterExecutor(runtimeexecutor.NewCodexExecutor(cfg))

@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/json"
+	utls "github.com/refraction-networking/utls"
 	codexauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codextls"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -253,6 +255,7 @@ func TestCodexRefreshDoesNotOverwriteDiskFileSwitchedToAPIKey(t *testing.T) {
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 	}
 	defer func() { http.DefaultTransport = origTransport }()
+	defer codextls.OverrideTLSConfigForTest(&utls.Config{InsecureSkipVerify: true})()
 
 	authDir := t.TempDir()
 	credPath := filepath.Join(authDir, "codex-switch.json")
