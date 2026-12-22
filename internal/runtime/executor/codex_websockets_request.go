@@ -21,8 +21,11 @@ import (
 func (e *CodexWebsocketsExecutor) prepareSessionInstructions(ctx context.Context, doc *ojson.Doc, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, sess *codexWebsocketSession, wsURL string, useSIWC bool) (helps.CodexInstructionTurn, error) {
 	// A fresh HTTP-to-WS connection cannot resume a previous socket's response.
 	// Match HTTP cleanup before payload rules so explicit overrides still win.
-	if sess != nil && sess.ephemeral && !cliproxyexecutor.DownstreamWebsocket(ctx) && codexHTTPToWebsocketsEnabled(auth) {
+	if sess != nil && sess.ephemeral && !cliproxyexecutor.DownstreamWebsocket(ctx) && codexHTTPToWebsocketsEnabled(e.cfg, auth) {
 		_ = doc.Delete("previous_response_id")
+		if !useSIWC && !codexAuthUsesAPIKey(auth) {
+			copyCodexTurnHeadersToBody(ctx, doc, opts.Headers)
+		}
 	}
 	if sess == nil || opts.SourceFormat != sdktranslator.FormatOpenAIResponse {
 		return helps.PrepareCodexSessionInstructions(ctx, doc, req, opts, nil, nil, false)
@@ -33,6 +36,26 @@ func (e *CodexWebsocketsExecutor) prepareSessionInstructions(ctx context.Context
 	}
 	conn, _ := existingWebsocketSessionConn(sess, authID, wsURL, executionProxyURL(ctx, sess.effectiveConfig(authID, e.cfg), auth), useSIWC)
 	return helps.PrepareCodexSessionInstructions(ctx, doc, req, opts, &sess.sessionInstructions, conn, false)
+}
+
+// copyCodexTurnHeadersToBody copies the headers that describe a single request into
+// client_metadata, where the official client puts them for WebSocket requests. A reused
+// connection sends no headers, so its first request's values would stay in force.
+func copyCodexTurnHeadersToBody(ctx context.Context, doc *ojson.Doc, clientHeaders http.Header) {
+	if clientHeaders == nil {
+		if ginCtx, ok := ctx.Value("gin").(*gin.Context); ok && ginCtx != nil && ginCtx.Request != nil {
+			clientHeaders = ginCtx.Request.Header
+		}
+	}
+	if metadata := doc.Get("client_metadata"); metadata.Exists() && !metadata.IsObject() {
+		return
+	}
+	for _, name := range []string{"x-codex-turn-metadata", "x-codex-turn-state", "x-codex-window-id"} {
+		path := "client_metadata." + name
+		if value := headerValueCaseInsensitive(clientHeaders, name); value != "" && !doc.Get(path).Exists() {
+			_ = doc.Set(path, value)
+		}
+	}
 }
 
 func applyCodexPromptCacheHeaders(from sdktranslator.Format, req cliproxyexecutor.Request, rawJSON []byte) ([]byte, http.Header) {

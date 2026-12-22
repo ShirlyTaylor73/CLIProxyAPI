@@ -61,3 +61,19 @@ func TestCodexConnectionPoolSettings(t *testing.T) {
 		t.Errorf("default pool = %+v", cfg.Codex.ConnectionPool)
 	}
 }
+
+func TestCodexHTTPToWebsocketsDefaultsToDisabled(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"port: 1\n": false,
+		"upstream: {codex: {http-to-websockets: true}}\n": true,
+		"codex: {http-to-websockets: true}\n":             true,
+	} {
+		cfg, errParse := ParseConfigBytes([]byte(raw))
+		if errParse != nil {
+			t.Fatal(errParse)
+		}
+		if got := cfg.Codex.HTTPToWebsockets; got != want {
+			t.Errorf("%q: http-to-websockets = %t, want %t", raw, got, want)
+		}
+	}
+}

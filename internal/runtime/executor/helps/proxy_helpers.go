@@ -186,6 +186,7 @@ func AdvanceProxyPoolGeneration(publisher uint64, cfg *config.Config) {
 	for _, t := range toClose {
 		t.CloseIdleConnections()
 	}
+	codexSockets.closePublisher(publisher)
 }
 
 // RetireProxyPoolPublisher closes all pooled transports owned by publisher and
@@ -203,6 +204,7 @@ func RetireProxyPoolPublisher(publisher uint64) {
 	for _, t := range toClose {
 		t.CloseIdleConnections()
 	}
+	codexSockets.closePublisher(publisher)
 }
 
 // ResetProxyTransports closes idle connections in cached explicit proxy transports.

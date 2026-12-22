@@ -103,7 +103,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	ctx = helps.WithPayloadFinalizer(ctx, helps.NewPayloadFinalizer(e.cfg, "codex-websockets", baseModel, to.String(), "", originalTranslated, req, opts, auth))
 	helps.SetStringIfDifferentDoc(doc, "model", baseModel)
 	helps.SetBoolIfDifferentDoc(doc, "stream", true)
-	if !cliproxyexecutor.DownstreamWebsocket(ctx) && codexHTTPToWebsocketsEnabled(auth) {
+	if !cliproxyexecutor.DownstreamWebsocket(ctx) && codexHTTPToWebsocketsEnabled(e.cfg, auth) {
 		normalizeCodexHTTPOptionsDoc(doc, false)
 	} else {
 		_ = doc.Delete("prompt_cache_retention")
@@ -245,11 +245,12 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 		}
 	} else {
 		dialCtx = cliproxyexecutor.WithUpstreamAttemptTracker(ctx)
+		sess = e.takeIdleSocket(ctx, auth, opts, sess, wsURL, wsHeaders, body)
 		conn, closer, respHS, errDial = e.ensureUpstreamConnWithSIWC(dialCtx, auth, sess, authID, wsURL, wsHeaders, useSIWC)
 	}
 	if errDial != nil {
 		bodyErr := recordWebsocketDialFailure(ctx, e.cfg, wsReqLog, respHS, errDial)
-		if opts.ExecutionLifecycle == nil && !cliproxyexecutor.DownstreamWebsocket(ctx) && shouldFallbackCodexHTTPOnDialFailure(respHS) {
+		if e.fallBackToHTTP(ctx, auth, opts, respHS, errDial) {
 			fellBackToHTTP = true
 			unlockSession()
 			return e.CodexExecutor.Execute(ctx, auth, req, opts)
@@ -276,39 +277,49 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 		closeWebsocketAfterBindFailure(sess, conn, closer)
 		return resp, errBind
 	}
-	var upstreamHeaders http.Header
-	if respHS != nil {
-		upstreamHeaders = respHS.Header.Clone()
-		if !cliproxyexecutor.DownstreamWebsocket(ctx) {
-			stripWebsocketUpgradeResponseHeaders(upstreamHeaders)
-		}
-	}
+	upstreamHeaders := codexHandshakeResponseHeaders(ctx, respHS)
 	recordAPIWebsocketHandshake(ctx, e.cfg, respHS)
 	reporter.StartResponseTTFT()
-	if isEphemeralSession {
-		defer func() {
-			reason := "completed"
-			if err != nil {
-				reason = "error"
-			}
-			closeCodexWebsocketSession(sess, reason)
-		}()
-	}
 
-	var readCh chan codexWebsocketRead
-	if sess != nil {
-		readCh = sess.activate(conn)
-		defer func() {
+	readCh := sess.activate(conn)
+	responseCompleted := false
+	defer func() {
+		if !isEphemeralSession {
 			sess.clearActive(conn, readCh)
-		}()
-	}
+			return
+		}
+		reason := "completed"
+		if err != nil {
+			reason = "error"
+		}
+		e.releaseSocket(sess, conn, readCh, reason, responseCompleted)
+	}()
 	restoreMultiAgentV2 := !multiAgentV2Conflict && (optimizeMultiAgentV2 || sess.isMultiAgentV2Optimized(conn))
 
 	effortUpdate := sess.inheritEffort(reporter, body)
 	sessionReceipt := sess.sessionInstructions.Sent(conn, sessionInstructions)
 	cliproxyexecutor.MarkUpstreamAttempt(ctx)
-	if errSend := writeCodexWebsocketRequest(ctx, sess, conn, closer, wsReqBody); errSend != nil {
+	var errSend error
+	if isEphemeralSession && !cliproxyexecutor.DownstreamWebsocket(ctx) {
+		turn := &codexSocketTurn{sess: sess, conn: conn, closer: closer, readCh: readCh, handshake: respHS}
+		errSend = e.sendSocketTurn(ctx, auth, opts, turn, wsReqLog, wsHeaders, useSIWC, req.Model, wsReqBody)
+		if turn.sess != sess {
+			sess, conn, closer, readCh = turn.sess, turn.conn, turn.closer, turn.readCh
+			upstreamHeaders = codexHandshakeResponseHeaders(ctx, turn.handshake)
+		}
+		if errSend != nil && e.fallBackToHTTP(ctx, auth, opts, turn.handshake, errSend) {
+			helps.RecordAPIWebsocketError(ctx, e.cfg, "send", errSend)
+			fellBackToHTTP = true
+			closeCodexWebsocketSession(sess, "http_fallback")
+			return e.CodexExecutor.Execute(ctx, auth, req, opts)
+		}
+		if errSend != nil && turn.deferReadError() {
+			errSend = nil
+		}
+	} else if errSend = writeCodexWebsocketRequest(ctx, sess, conn, closer, wsReqBody); errSend != nil {
 		errSend = mapCodexWebsocketWriteError(sess, conn, errSend)
+	}
+	if errSend != nil {
 		if sess != nil && !isEphemeralSession {
 			if cliproxyexecutor.RequiredUpstreamWebsocket(ctx) {
 				e.invalidateUpstreamConnWithoutDisconnectNotify(sess, conn, "send_error", errSend)
@@ -400,6 +411,12 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 		if errRead != nil {
 			mappedErr := mapCodexWebsocketReadError(errRead)
 			helps.RecordAPIWebsocketError(ctx, e.cfg, "read", mappedErr)
+			if isEphemeralSession && !sawOutputDelta && len(outputItemsByIndex)+len(outputItemsFallback) == 0 &&
+				e.fallBackToHTTP(ctx, auth, opts, nil, mappedErr) {
+				fellBackToHTTP = true
+				closeCodexWebsocketSession(sess, "http_fallback")
+				return e.CodexExecutor.Execute(ctx, auth, req, opts)
+			}
 			return resp, mappedErr
 		}
 		if msgType != websocket.TextMessage {
@@ -468,6 +485,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 			sess.rememberEffort(payload, effortUpdate)
 			payload = patchCodexCompletedOutput(payload, outputItemsByIndex, outputItemsFallback)
 			if eventType != "response.incomplete" {
+				responseCompleted = true
 				cacheCodexReasoningReplayFromCompleted(replayScope, payload)
 			}
 			if detail, ok := helps.ParseCodexUsageWithOutputItems(payload, outputItemsByIndex, outputItemsFallback); ok {

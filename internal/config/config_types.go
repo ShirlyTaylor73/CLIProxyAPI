@@ -447,6 +447,10 @@ type CodexConfig struct {
 	// IsolateClientIDs gives each ChatGPT account its own device, session, thread and turn
 	// IDs, derived from the client's IDs. Unset means enabled.
 	IsolateClientIDs *bool `yaml:"isolate-client-ids,omitempty" json:"isolate-client-ids,omitempty"`
+	// HTTPToWebsockets sends the requests of HTTP clients over the upstream WebSocket
+	// transport for every ChatGPT account that does not set http_to_websockets itself.
+	// Defaults to false.
+	HTTPToWebsockets bool `yaml:"http-to-websockets,omitempty" json:"http-to-websockets,omitempty"`
 	// ConnectionPool keeps edge cookies and idle connections for ChatGPT accounts between
 	// requests. Nothing is shared between accounts or proxies. Defaults to disabled.
 	ConnectionPool CodexConnectionPoolConfig `yaml:"connection-pool,omitempty" json:"connection-pool,omitempty"`
@@ -497,15 +501,16 @@ type CodexConfig struct {
 // CodexConnectionPoolConfig controls what is kept between requests of one ChatGPT account.
 type CodexConnectionPoolConfig struct {
 	// Enabled turns the pool on. Defaults to false: every request dials a new connection
-	// and no cookie is kept.
+	// and no cookie is kept. A WebSocket is kept once per client session.
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 
 	// IdleConnTimeout is how long an unused connection stays open.
-	// Defaults to "90s", like the official client, and is capped at 600s.
+	// Defaults to "90s", like the official client, and is capped at 300s.
 	IdleConnTimeout string `yaml:"idle-conn-timeout,omitempty" json:"idle-conn-timeout,omitempty"`
 
 	// MaxIdleConnsPerHost is the number of idle HTTP connections kept per account.
-	// Defaults to 2. Zero or negative values keep no connections, only cookies.
+	// Defaults to 2. Zero or negative values keep no connections, including WebSockets,
+	// only cookies.
 	MaxIdleConnsPerHost *int `yaml:"max-idle-conns-per-host,omitempty" json:"max-idle-conns-per-host,omitempty"`
 }
 

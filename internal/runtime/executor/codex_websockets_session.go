@@ -55,6 +55,12 @@ type codexWebsocketSession struct {
 	sessionInstructions helps.CodexInstructionChain
 	sessionID           string
 	ephemeral           bool
+	// poolKey is set while the socket may be kept for the next request of its client session.
+	poolKey helps.CodexSocketKey
+	// idle is set while the socket waits for that request.
+	idle atomic.Bool
+	// firstFrame was read ahead and is returned by the next read.
+	firstFrame *codexWebsocketRead
 	// requestRewrite is the rewrite of the latest request, reused by control frames.
 	requestRewrite atomic.Pointer[helps.CodexRequestRewrite]
 
@@ -1107,6 +1113,10 @@ func (e *CodexWebsocketsExecutor) readUpstreamLoop(sess *codexWebsocketSession, 
 
 		ch, done := sess.activeForConn(conn)
 		if ch == nil {
+			if sess.idle.Load() && isUnsolicitedCodexFrame(payload) {
+				e.invalidateUpstreamConn(sess, conn, "unexpected_frame", nil)
+				return
+			}
 			continue
 		}
 		select {
@@ -1330,6 +1340,13 @@ func logCodexWebsocketConnectedWithReused(sess *codexWebsocketSession, sessionID
 
 func logCodexWebsocketDisconnected(sessionID string, authID string, wsURL string, reason string, err error) {
 	logCodexWebsocketDisconnectedWithLastEvent(nil, sessionID, authID, wsURL, reason, "", err)
+}
+
+// isUnsolicitedCodexFrame reports whether a frame between two responses would be mistaken
+// for part of the next one. Status frames such as codex.rate_limits are harmless.
+func isUnsolicitedCodexFrame(payload []byte) bool {
+	eventType := helps.CodexResponseEventType(payload)
+	return eventType == "error" || strings.HasPrefix(eventType, "response.")
 }
 
 func isTerminalEvent(eventType string) bool {

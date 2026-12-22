@@ -110,6 +110,8 @@ func (s *Service) Run(ctx context.Context) error {
 	}
 
 	if !homeEnabled {
+		removeCodexHook := s.coreManager.AddHook(codexConnectionHook{})
+		defer removeCodexHook()
 		s.startCopilotCatalogRefresh(ctx)
 		tokenResult, err := s.tokenProvider.Load(ctx, cfg)
 		if err != nil && !errors.Is(err, context.Canceled) {

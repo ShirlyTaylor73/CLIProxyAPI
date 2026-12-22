@@ -40,7 +40,8 @@ func NewCodexWebsocketsExecutor(cfg *config.Config) *CodexWebsocketsExecutor {
 
 // CodexAutoExecutor routes Codex requests to the websocket transport when:
 //  1. The downstream transport is websocket and the selected auth enables websockets, or
-//  2. The downstream transport is non-websocket (HTTP) and the selected auth enables http_to_websockets.
+//  2. The downstream transport is non-websocket (HTTP), http_to_websockets is enabled for the
+//     selected auth, and its WebSocket transport did not fail recently.
 //
 // Otherwise, it uses the HTTP CodexExecutor implementation.
 type CodexAutoExecutor struct {
@@ -80,7 +81,7 @@ func (e *CodexAutoExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth
 	if e == nil || e.httpExec == nil || e.wsExec == nil {
 		return cliproxyexecutor.Response{}, fmt.Errorf("codex auto executor: executor is nil")
 	}
-	if codexvideo.File(ctx) == nil && codexShouldUseWebsockets(ctx, auth, opts) {
+	if codexvideo.File(ctx) == nil && codexShouldUseWebsockets(ctx, e.wsExec.cfg, auth, opts) {
 		return e.wsExec.Execute(ctx, auth, req, opts)
 	}
 	if cliproxyexecutor.RequiredUpstreamWebsocket(ctx) {
@@ -93,7 +94,7 @@ func (e *CodexAutoExecutor) ExecuteStream(ctx context.Context, auth *cliproxyaut
 	if e == nil || e.httpExec == nil || e.wsExec == nil {
 		return nil, fmt.Errorf("codex auto executor: executor is nil")
 	}
-	if codexShouldUseWebsockets(ctx, auth, opts) {
+	if codexShouldUseWebsockets(ctx, e.wsExec.cfg, auth, opts) {
 		return e.wsExec.ExecuteStream(ctx, auth, req, opts)
 	}
 	if cliproxyexecutor.RequiredUpstreamWebsocket(ctx) {
@@ -144,22 +145,27 @@ func (e *CodexAutoExecutor) UpstreamDisconnectChan(sessionID string) <-chan erro
 	return e.wsExec.UpstreamDisconnectChan(sessionID)
 }
 
-func codexShouldUseWebsockets(ctx context.Context, auth *cliproxyauth.Auth, opts cliproxyexecutor.Options) bool {
+func codexShouldUseWebsockets(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, opts cliproxyexecutor.Options) bool {
 	if isCodexOpenAIImageRequest(opts) {
 		return false
 	}
 	if cliproxyexecutor.DownstreamWebsocket(ctx) {
 		return codexWebsocketsEnabled(auth)
 	}
-	return codexHTTPToWebsocketsEnabled(auth)
+	return codexHTTPToWebsocketsEnabled(cfg, auth) && !helps.CodexWebsocketUnavailable(auth)
 }
 
 func codexWebsocketsEnabled(auth *cliproxyauth.Auth) bool {
 	return codexAuthBoolFlag(auth, "websockets")
 }
 
-func codexHTTPToWebsocketsEnabled(auth *cliproxyauth.Auth) bool {
-	return codexAuthBoolFlag(auth, cliproxyauth.AttributeHTTPToWebsockets)
+// codexHTTPToWebsocketsEnabled prefers the credential's own setting. The provider-wide
+// default covers ChatGPT logins only.
+func codexHTTPToWebsocketsEnabled(cfg *config.Config, auth *cliproxyauth.Auth) bool {
+	if enabled, explicit := auth.BoolOption(cliproxyauth.AttributeHTTPToWebsockets); explicit {
+		return enabled
+	}
+	return cfg != nil && cfg.Codex.HTTPToWebsockets && auth != nil && !codexAuthUsesAPIKey(auth)
 }
 
 func codexAuthBoolFlag(auth *cliproxyauth.Auth, key string) bool {

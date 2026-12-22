@@ -265,6 +265,10 @@ func readCodexWebsocketMessage(ctx context.Context, sess *codexWebsocketSession,
 	if readCh == nil {
 		return 0, nil, fmt.Errorf("codex websockets executor: session read channel is nil")
 	}
+	if first := sess.firstFrame; first != nil {
+		sess.firstFrame = nil
+		return first.msgType, first.payload, first.err
+	}
 	for {
 		select {
 		case <-ctx.Done():

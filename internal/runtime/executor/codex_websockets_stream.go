@@ -160,22 +160,17 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 		}
 	} else {
 		dialCtx = cliproxyexecutor.WithUpstreamAttemptTracker(ctx)
+		sess = e.takeIdleSocket(ctx, auth, opts, sess, wsURL, wsHeaders, clientBody)
 		conn, closer, respHS, errDial = e.ensureUpstreamConnWithSIWC(dialCtx, auth, sess, authID, wsURL, wsHeaders, useSIWC)
 	}
-	var upstreamHeaders http.Header
-	if respHS != nil {
-		upstreamHeaders = respHS.Header.Clone()
-		if !cliproxyexecutor.DownstreamWebsocket(ctx) {
-			stripWebsocketUpgradeResponseHeaders(upstreamHeaders)
-		}
-	}
+	upstreamHeaders := codexHandshakeResponseHeaders(ctx, respHS)
 	if errDial != nil {
 		if cliproxyexecutor.IsUpstreamWebsocketTurnError(errDial) {
 			unlockStreamSession()
 			return nil, codexWebsocketTurnEventID(errDial, originalPayload)
 		}
 		bodyErr := recordWebsocketDialFailure(ctx, e.cfg, wsReqLog, respHS, errDial)
-		if opts.ExecutionLifecycle == nil && !cliproxyexecutor.DownstreamWebsocket(ctx) && shouldFallbackCodexHTTPOnDialFailure(respHS) {
+		if e.fallBackToHTTP(ctx, auth, opts, respHS, errDial) {
 			fellBackToHTTP = true
 			unlockStreamSession()
 			return e.CodexExecutor.ExecuteStream(ctx, auth, req, opts)
@@ -229,8 +224,32 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 	effortUpdate := sess.inheritEffort(reporter, clientBody)
 	prepared.sessionReceipt = sess.sessionInstructions.Sent(conn, prepared.sessionInstructions)
 	cliproxyexecutor.MarkUpstreamAttempt(ctx)
-	if errSend := writeCodexWebsocketRequest(ctx, sess, conn, closer, wsReqBody); errSend != nil {
+	buffering := e.cfg != nil && e.cfg.Codex.StreamBootstrapBuffering
+	var bootstrapStart time.Time
+	var errSend error
+	if isEphemeralSession && !cliproxyexecutor.DownstreamWebsocket(ctx) {
+		turn := &codexSocketTurn{sess: sess, conn: conn, closer: closer, readCh: readCh, handshake: respHS}
+		if buffering {
+			turn.sent = func() { bootstrapStart = nowCodexBootstrap() }
+		}
+		errSend = e.sendSocketTurn(ctx, auth, opts, turn, wsReqLog, wsHeaders, useSIWC, req.Model, wsReqBody)
+		if turn.sess != sess {
+			sess, conn, closer, readCh = turn.sess, turn.conn, turn.closer, turn.readCh
+			upstreamHeaders = codexHandshakeResponseHeaders(ctx, turn.handshake)
+		}
+		if errSend != nil && e.fallBackToHTTP(ctx, auth, opts, turn.handshake, errSend) {
+			helps.RecordAPIWebsocketError(ctx, e.cfg, "send", errSend)
+			fellBackToHTTP = true
+			e.releaseSocket(sess, conn, readCh, "http_fallback", false)
+			return e.CodexExecutor.ExecuteStream(ctx, auth, req, opts)
+		}
+		if errSend != nil && turn.deferReadError() {
+			errSend = nil
+		}
+	} else if errSend = writeCodexWebsocketRequest(ctx, sess, conn, closer, wsReqBody); errSend != nil {
 		errSend = mapCodexWebsocketWriteError(sess, conn, errSend)
+	}
+	if errSend != nil {
 		helps.RecordAPIWebsocketError(ctx, e.cfg, "send", errSend)
 		if sess != nil && !isEphemeralSession && cliproxyexecutor.DownstreamWebsocket(ctx) {
 			// A failed write may still have delivered the create: never send it again.
@@ -338,13 +357,13 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 		return e.streamCodexDuplex(ctx, auth, req, opts, sess, conn, readCh, input, prepared, reporter, effortUpdate, upstreamHeaders, unlockStreamSession), nil
 	}
 
-	buffering := e.cfg != nil && e.cfg.Codex.StreamBootstrapBuffering
 	var bootstrapTimeout time.Duration
-	var bootstrapStart time.Time
 	var exhaustionLogged bool
 	if buffering {
 		bootstrapTimeout = e.cfg.Codex.StreamBootstrapTimeoutDuration()
-		bootstrapStart = nowCodexBootstrap()
+		if bootstrapStart.IsZero() {
+			bootstrapStart = nowCodexBootstrap()
+		}
 	}
 
 	claudeInputTokens := helps.NewClaudeInputTokenState(from, to, responseFormat, originalPayload)
@@ -360,6 +379,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 	var initialChunks [][]byte
 	immediateTerminal := false
 	immediateIncomplete := false
+	responseCompleted := false
 	// bootstrapTerminalErr holds a non-overload terminal failure seen while buffering. It is
 	// delivered as an in-stream chunk after the buffered handshake so downstream behaviour stays
 	// identical to the unbuffered path instead of silently turning into a credential failover.
@@ -396,6 +416,11 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 					_ = closer.Close()
 				}
 				helps.RecordAPIWebsocketError(ctx, e.cfg, "read", mappedErr)
+				if isEphemeralSession && e.fallBackToHTTP(ctx, auth, opts, nil, mappedErr) {
+					// Nothing left the bootstrap buffer yet, so the client sees one response.
+					fellBackToHTTP = true
+					return e.CodexExecutor.ExecuteStream(ctx, auth, req, opts)
+				}
 				reporter.PublishFailure(ctx, mappedErr)
 				return nil, mappedErr
 			}
@@ -582,6 +607,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 					completedPayload = patchCodexCompletedOutput(completedPayload, outputItemsByIndex, outputItemsFallback)
 				}
 				if eventType != "response.incomplete" {
+					responseCompleted = true
 					cacheCodexReasoningReplayFromCompleted(replayScope, completedPayload)
 				}
 				if detail, ok := helps.ParseCodexUsageWithOutputItems(completedPayload, outputItemsByIndex, outputItemsFallback); ok {
@@ -688,12 +714,11 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 		return &cliproxyexecutor.StreamResult{Headers: upstreamHeaders, Chunks: out}, nil
 	}
 	if immediateTerminal {
-		if sess != nil {
+		if isEphemeralSession {
+			e.releaseSocket(sess, conn, readCh, "completed", responseCompleted)
+		} else if sess != nil {
 			sess.clearActive(conn, readCh)
 			unlockStreamSession()
-			if isEphemeralSession {
-				closeCodexWebsocketSession(sess, "completed")
-			}
 		} else {
 			logCodexWebsocketDisconnected(executionSessionID, authID, wsURL, "completed", nil)
 			if errClose := closer.Close(); errClose != nil {
@@ -712,12 +737,13 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 
 		defer close(out)
 		defer func() {
+			if isEphemeralSession {
+				e.releaseSocket(sess, conn, readCh, terminateReason, responseCompleted)
+				return
+			}
 			if sess != nil {
 				sess.clearActive(conn, readCh)
 				unlockStreamSession()
-				if isEphemeralSession {
-					closeCodexWebsocketSession(sess, terminateReason)
-				}
 				return
 			}
 			logCodexWebsocketDisconnected(executionSessionID, authID, wsURL, terminateReason, terminateErr)
@@ -757,6 +783,11 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 				mappedErr := codexWebsocketTurnEventID(mapCodexWebsocketReadError(errRead), originalPayload)
 				terminateReason = "read_error"
 				terminateErr = mappedErr
+				if isEphemeralSession && !sawOutputDelta && len(outputItemsByIndex)+len(outputItemsFallback) == 0 {
+					// The client already received the start of this response, so only the
+					// account's next requests move to HTTP.
+					_ = e.fallBackToHTTP(ctx, auth, opts, nil, mappedErr)
+				}
 				helps.RecordAPIWebsocketError(ctx, e.cfg, "read", mappedErr)
 				reporter.PublishFailure(ctx, mappedErr)
 				_ = send(cliproxyexecutor.StreamChunk{Err: mappedErr})
@@ -878,6 +909,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 					completedPayload = patchCodexCompletedOutput(completedPayload, outputItemsByIndex, outputItemsFallback)
 				}
 				if eventType != "response.incomplete" {
+					responseCompleted = true
 					cacheCodexReasoningReplayFromCompleted(replayScope, completedPayload)
 				}
 				if detail, ok := helps.ParseCodexUsageWithOutputItems(completedPayload, outputItemsByIndex, outputItemsFallback); ok {
@@ -1028,7 +1060,7 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	hasExplicitInstructions := instructionsResult.Exists() && strings.TrimSpace(instructionsResult.String()) != ""
 	ctx = helps.WithPayloadFinalizer(ctx, helps.NewPayloadFinalizer(e.cfg, "codex-websockets", baseModel, to.String(), "", originalTranslated, req, opts, auth))
 	helps.SetStringIfDifferentDoc(doc, "model", baseModel)
-	if !cliproxyexecutor.DownstreamWebsocket(ctx) && codexHTTPToWebsocketsEnabled(auth) {
+	if !cliproxyexecutor.DownstreamWebsocket(ctx) && codexHTTPToWebsocketsEnabled(e.cfg, auth) {
 		normalizeCodexHTTPOptionsDoc(doc, true)
 	}
 	inputItems, _ = ensureWebSearchToolForHistoryDocWithItems(doc, inputItems, opts.Headers)

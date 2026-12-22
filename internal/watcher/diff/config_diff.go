@@ -221,6 +221,9 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 	if oldIsolate, newIsolate := oldCfg.Codex.ClientIDIsolationEnabled(), newCfg.Codex.ClientIDIsolationEnabled(); oldIsolate != newIsolate {
 		changes = append(changes, fmt.Sprintf("codex.isolate-client-ids: %t -> %t", oldIsolate, newIsolate))
 	}
+	if oldCfg.Codex.HTTPToWebsockets != newCfg.Codex.HTTPToWebsockets {
+		changes = append(changes, fmt.Sprintf("codex.http-to-websockets: %t -> %t", oldCfg.Codex.HTTPToWebsockets, newCfg.Codex.HTTPToWebsockets))
+	}
 	changes = append(changes, codexConnectionPoolChanges(oldCfg.Codex.ConnectionPool, newCfg.Codex.ConnectionPool)...)
 	if oldCfg.Codex.StreamBootstrapBuffering != newCfg.Codex.StreamBootstrapBuffering {
 		changes = append(changes, fmt.Sprintf("codex.stream-bootstrap-buffering: %t -> %t", oldCfg.Codex.StreamBootstrapBuffering, newCfg.Codex.StreamBootstrapBuffering))

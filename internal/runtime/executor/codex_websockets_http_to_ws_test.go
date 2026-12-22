@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/watcher/synthesizer"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -98,10 +99,10 @@ func TestCodexAutoExecutorOAuthHTTPToWebsockets(t *testing.T) {
 			}
 			ctx := context.Background()
 			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse}
-			if got := codexShouldUseWebsockets(ctx, auths[0], opts); got != tc.wantHTTPToWS {
+			if got := codexShouldUseWebsockets(ctx, nil, auths[0], opts); got != tc.wantHTTPToWS {
 				t.Errorf("HTTP to WS = %t, want %t", got, tc.wantHTTPToWS)
 			}
-			if got := codexShouldUseWebsockets(cliproxyexecutor.WithDownstreamWebsocket(ctx), auths[0], opts); got != tc.wantWSToWS {
+			if got := codexShouldUseWebsockets(cliproxyexecutor.WithDownstreamWebsocket(ctx), nil, auths[0], opts); got != tc.wantWSToWS {
 				t.Errorf("WS to WS = %t, want %t", got, tc.wantWSToWS)
 			}
 		})
@@ -492,6 +493,7 @@ func TestCodexAutoExecutorHTTPToWebsocketsDialFallback(t *testing.T) {
 	} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			srv, wsHits, httpHits := newMockCodexHTTPToWSServer(t, nil, status, nil)
+			helps.CloseCodexAuthConnections("codex-fallback")
 			exec := NewCodexAutoExecutor(&config.Config{})
 			auth := &cliproxyauth.Auth{
 				ID:       "codex-fallback",
@@ -518,6 +520,14 @@ func TestCodexAutoExecutorHTTPToWebsocketsDialFallback(t *testing.T) {
 			if !strings.Contains(string(resp.Payload), "from-http") {
 				t.Fatalf("expected HTTP fallback payload, got: %s", resp.Payload)
 			}
+			// The account now stays on HTTP.
+			if _, err = exec.Execute(context.Background(), auth, req, opts); err != nil {
+				t.Fatalf("Execute on HTTP failed for %d: %v", status, err)
+			}
+			if wsHits.Load() != 1 || httpHits.Load() != 2 {
+				t.Fatalf("Execute on HTTP hits = (ws:%d, http:%d), want (1, 2)", wsHits.Load(), httpHits.Load())
+			}
+			helps.CloseCodexAuthConnections("codex-fallback")
 
 			streamRes, err := exec.ExecuteStream(context.Background(), auth, req, cliproxyexecutor.Options{
 				SourceFormat: sdktranslator.FormatOpenAIResponse,
@@ -533,8 +543,8 @@ func TestCodexAutoExecutorHTTPToWebsocketsDialFallback(t *testing.T) {
 				}
 				buf.Write(chunk.Payload)
 			}
-			if wsHits.Load() != 2 || httpHits.Load() != 2 {
-				t.Fatalf("ExecuteStream hits = (ws:%d, http:%d), want (2, 2)", wsHits.Load(), httpHits.Load())
+			if wsHits.Load() != 2 || httpHits.Load() != 3 {
+				t.Fatalf("ExecuteStream hits = (ws:%d, http:%d), want (2, 3)", wsHits.Load(), httpHits.Load())
 			}
 			if !strings.Contains(buf.String(), "from-http") {
 				t.Fatalf("expected HTTP fallback stream payload, got: %s", buf.String())

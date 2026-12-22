@@ -524,12 +524,21 @@ upstream:
     # Disabled (default): every request dials a new connection and response cookies are ignored.
     # Enabled: the infrastructure cookies of chatgpt.com (Cloudflare's service cookies and the
     # __oailb routing cookie, no other) are returned on the account's later requests, and idle
-    # HTTP connections stay open for them. Removing an account or reloading the configuration
-    # closes its idle connections.
+    # HTTP connections stay open for them. With http-to-websockets, one idle WebSocket per client
+    # session (at most 256 in total) also waits for the session's next request; every request
+    # still carries its full input. A client that names no session gets no kept WebSocket.
+    # Changing, disabling or removing an account, or reloading the configuration, closes its idle
+    # connections. API keys and Home nodes are not covered.
     connection-pool:
       enabled: false
-      idle-conn-timeout: "90s"   # default 90s, like the official client; capped at 600s
+      idle-conn-timeout: "90s"   # default 90s, like the official client; capped at 300s
       max-idle-conns-per-host: 2 # default 2 per account, capped at 100 (<= 0 keeps cookies only)
+    # Send the requests of HTTP clients to the upstream over WebSocket, which the official client
+    # prefers. This is the default for ChatGPT logins; "http_to_websockets" in an account's OAuth
+    # JSON file overrides it, and API keys only follow their own http-to-websockets setting.
+    # When the WebSocket fails before the upstream produced any output, the request continues over
+    # HTTP and the account stays on HTTP for 5 minutes, or longer if the upstream asks for it.
+    http-to-websockets: false
     # Hold back the frames that carry nothing the client has seen - the handshake (response.created,
     # response.in_progress, the websocket metadata frames), keepalive heartbeats, and the *.added
     # announcements of an item or part that is still empty - until the upstream emits its first
@@ -1373,7 +1382,8 @@ oauth:
 
     # Codex provider behavior.
     # Per-account transport flags belong in the OAuth JSON file, not in this section:
-    # "websockets": true for downstream WebSockets, "http_to_websockets": true for HTTP.
+    # "websockets": true for downstream WebSockets, "http_to_websockets": true for HTTP
+    # (upstream.codex.http-to-websockets sets the default of the latter).
     codex:
       # Terminate and relay Codex Live WebRTC audio and DataChannel traffic in this process.
       # This requires inbound UDP reachability. Keep disabled to preserve direct media behavior.

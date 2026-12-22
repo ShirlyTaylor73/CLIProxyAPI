@@ -129,7 +129,8 @@ func TestCodexCookiesAreSharedByWebsocketAndHTTP(t *testing.T) {
 			}
 		}
 	}
-	want := []string{"ws ", "http __cf_bm=edge", "ws __cf_bm=edge", "http __cf_bm=edge"}
+	// The rejected upgrade also moves the account's second request to HTTP.
+	want := []string{"ws ", "http __cf_bm=edge", "http __cf_bm=edge"}
 	if !slices.Equal(seen, want) {
 		t.Fatalf("cookies = %q, want %q", seen, want)
 	}

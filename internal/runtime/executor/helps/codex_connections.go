@@ -18,9 +18,10 @@ const (
 	// codexPoolDefaultIdleTimeout is the pool idle timeout of the official client's
 	// HTTP library.
 	codexPoolDefaultIdleTimeout = 90 * time.Second
-	codexPoolMaxIdleTimeout     = 600 * time.Second
-	codexPoolDefaultMaxIdle     = 2
-	codexPoolMaxIdle            = 100
+	// codexPoolMaxIdleTimeout matches the read deadline of an unused WebSocket.
+	codexPoolMaxIdleTimeout = 300 * time.Second
+	codexPoolDefaultMaxIdle = 2
+	codexPoolMaxIdle        = 100
 
 	codexCookieStoreCapacity = 1024
 )
@@ -105,8 +106,9 @@ func pooledCodexTransport(proxyURL string, cfg *config.Config, auth *cliproxyaut
 	return &codexKeepAliveTransport{base: transport}
 }
 
-// CloseCodexAuthConnections drops the edge cookies and idle HTTP connections kept for a
-// removed or changed account.
+// CloseCodexAuthConnections drops everything kept for a removed account: edge cookies,
+// idle connections, and its WebSocket fallback state. Connections in use close when their
+// request ends.
 func CloseCodexAuthConnections(authID string) {
 	authID = strings.TrimSpace(authID)
 	if authID == "" {
@@ -114,7 +116,32 @@ func CloseCodexAuthConnections(authID string) {
 	}
 	account := proxyPoolIDPrefix + authID
 	codexCookieStores.DeleteMatching(func(key codexCookieKey) bool { return key.account == account })
+	forgetCodexWebsocketFailure(account)
+	codexSockets.setOwner(account, "")
+	closeCodexTransports(account, "")
+}
+
+// SyncCodexAuthConnections closes the idle connections that a changed account may not use
+// any more: all of them once it is disabled, otherwise those opened with an earlier
+// credential or proxy.
+func SyncCodexAuthConnections(auth *cliproxyauth.Auth) {
+	account := proxyPoolIdentity(auth)
+	if account == "" {
+		return
+	}
+	if auth.Disabled || auth.Status == cliproxyauth.StatusDisabled {
+		CloseCodexAuthConnections(auth.ID)
+		return
+	}
+	codexSockets.setOwner(account, codexConnectionOwner(auth))
+	closeCodexTransports(account, proxyPoolScope(auth))
+}
+
+// closeCodexTransports closes the account's idle HTTP connections except those of the
+// credential named by keepScope.
+func closeCodexTransports(account, keepScope string) {
 	proxyTransportCache.CloseMatching(func(key proxyPoolKey) bool {
-		return key.kind == proxyPoolKindCodex && (key.scope == account || strings.HasPrefix(key.scope, account+"#"))
+		return key.kind == proxyPoolKindCodex && key.scope != keepScope &&
+			(key.scope == account || strings.HasPrefix(key.scope, account+"#"))
 	})
 }

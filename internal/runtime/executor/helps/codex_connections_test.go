@@ -33,7 +33,7 @@ func TestResolveCodexPoolSettings(t *testing.T) {
 		{"disabled", disabled, CodexPoolSettings{}},
 		{"defaults", codexPoolConfig(nil, ""), CodexPoolSettings{true, 90 * time.Second, 2}},
 		{"explicit", codexPoolConfig(number(5), "30s"), CodexPoolSettings{true, 30 * time.Second, 5}},
-		{"capped", codexPoolConfig(number(5000), "2h"), CodexPoolSettings{true, 600 * time.Second, 100}},
+		{"capped", codexPoolConfig(number(5000), "2h"), CodexPoolSettings{true, 300 * time.Second, 100}},
 		{"cookies only", codexPoolConfig(number(0), ""), CodexPoolSettings{true, 90 * time.Second, 0}},
 		{"no idle time", codexPoolConfig(number(3), "0s"), CodexPoolSettings{true, 90 * time.Second, 0}},
 		{"invalid duration", codexPoolConfig(nil, "soon"), CodexPoolSettings{true, 90 * time.Second, 2}},
