@@ -311,7 +311,8 @@ requests:
   # Connection pooling has no global switch: it is enabled per api-key credential with
   # `connection-pool` on an api-keys entry (group level, overridable per key). See the
   # api-keys section below. OAuth credentials are never pooled by this setting;
-  # Antigravity keeps its own antigravity.connection-pool switch.
+  # Codex and Antigravity keep their own upstream.codex.connection-pool and
+  # antigravity.connection-pool switches.
 
   # Maximum time, in seconds, for upstream TLS handshakes made by the shared built-in
   # uTLS client. It applies to both the Claude Code Anthropic transport and the Chrome
@@ -522,9 +523,13 @@ upstream:
     # Nothing is shared between accounts or between proxies, and nothing is written to disk.
     # Disabled (default): every request dials a new connection and response cookies are ignored.
     # Enabled: the infrastructure cookies of chatgpt.com (Cloudflare's service cookies and the
-    # __oailb routing cookie, no other) are returned on the account's later requests.
+    # __oailb routing cookie, no other) are returned on the account's later requests, and idle
+    # HTTP connections stay open for them. Removing an account or reloading the configuration
+    # closes its idle connections.
     connection-pool:
       enabled: false
+      idle-conn-timeout: "90s"   # default 90s, like the official client; capped at 600s
+      max-idle-conns-per-host: 2 # default 2 per account, capped at 100 (<= 0 keeps cookies only)
     # Hold back the frames that carry nothing the client has seen - the handshake (response.created,
     # response.in_progress, the websocket metadata frames), keepalive heartbeats, and the *.added
     # announcements of an item or part that is still empty - until the upstream emits its first
@@ -904,8 +909,8 @@ upstream:
 #       # Optional connection reuse for this credential group. Writing the block is the opt-in;
 #       # `connection-pool: {}` opts in with the defaults below. Pools stay per key, so pooling
 #       # one key never shares connections with another key. Applies to the standard transport
-#       # and the Claude Code TLS transport (Anthropic upstreams); the ChatGPT browser-profile
-#       # transport keeps its one-connection-per-request lifecycle.
+#       # and the Claude Code TLS transport (Anthropic upstreams); connections to chatgpt.com follow
+#       # upstream.codex.connection-pool instead.
 #       # Defaults: idle-conn-timeout 300s, max-idle-conns-per-host 2. Zero or negative values
 #       # disable keep-alives (every request dials). Authenticated proxy URLs are isolated per
 #       # proxy credential digest so rotating user:pass or sticky-session usernames never mix.

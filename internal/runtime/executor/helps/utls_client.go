@@ -62,9 +62,12 @@ func newUtlsRoundTripper(proxyURL string) *utlsRoundTripper {
 }
 
 // newCodexRoundTripper returns the transport for ChatGPT account endpoints.
-func newCodexRoundTripper(proxyURL string, cfg *config.Config) http.RoundTripper {
+func newCodexRoundTripper(proxyURL string, cfg *config.Config, auth *cliproxyauth.Auth) http.RoundTripper {
 	if !codextls.Enabled(cfg) {
 		return newUtlsRoundTripper(proxyURL)
+	}
+	if transport := pooledCodexTransport(proxyURL, cfg, auth); transport != nil {
+		return transport
 	}
 	return codextls.NewHTTPTransport(CodexTLSOptions(proxyURL))
 }
@@ -546,7 +549,7 @@ func NewUtlsHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyau
 		ctxRoundTripper, _ = ctx.Value("cliproxy.roundtripper").(http.RoundTripper)
 	}
 
-	var codexRT http.RoundTripper = newCodexRoundTripper(proxyURL, cfg)
+	var codexRT http.RoundTripper = newCodexRoundTripper(proxyURL, cfg, auth)
 	var anthropicRT http.RoundTripper = cachedClaudeCodeRoundTripper(proxyURL)
 	var standardTransport http.RoundTripper = http.DefaultTransport
 	var anthropicFn, fallbackFn func() http.RoundTripper

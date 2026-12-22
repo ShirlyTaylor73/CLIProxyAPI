@@ -2,6 +2,7 @@ package helps
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"time"
 
@@ -85,7 +86,27 @@ func CodexCookies(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Au
 	return codexCookieStores.GetOrAdd(codexCookieKey{account: account, proxy: proxyKey}, codextls.NewCookieStore)
 }
 
-// CloseCodexAuthConnections drops the edge cookies kept for a removed or changed account.
+// pooledCodexTransport returns the account's keep-alive transport for proxyURL, or nil
+// when upstream.codex.connection-pool keeps no connections for this request.
+func pooledCodexTransport(proxyURL string, cfg *config.Config, auth *cliproxyauth.Auth) http.RoundTripper {
+	settings := ResolveCodexPoolSettings(cfg)
+	if settings.MaxIdle <= 0 || proxyPoolScope(auth) == proxyPoolAnonymousScope {
+		return nil
+	}
+	transport, _ := pooledTransportWithSettings(proxyPoolKindCodex, proxyURL, config.ProxyConnectionPoolConfig{
+		IdleConnTimeout:     settings.IdleTimeout.String(),
+		MaxIdleConnsPerHost: &settings.MaxIdle,
+	}, cfg, auth, func() (*http.Transport, error) {
+		return codextls.NewHTTPTransport(CodexTLSOptions(proxyURL)), nil
+	})
+	if transport == nil {
+		return nil
+	}
+	return &codexKeepAliveTransport{base: transport}
+}
+
+// CloseCodexAuthConnections drops the edge cookies and idle HTTP connections kept for a
+// removed or changed account.
 func CloseCodexAuthConnections(authID string) {
 	authID = strings.TrimSpace(authID)
 	if authID == "" {
@@ -93,4 +114,7 @@ func CloseCodexAuthConnections(authID string) {
 	}
 	account := proxyPoolIDPrefix + authID
 	codexCookieStores.DeleteMatching(func(key codexCookieKey) bool { return key.account == account })
+	proxyTransportCache.CloseMatching(func(key proxyPoolKey) bool {
+		return key.kind == proxyPoolKindCodex && (key.scope == account || strings.HasPrefix(key.scope, account+"#"))
+	})
 }

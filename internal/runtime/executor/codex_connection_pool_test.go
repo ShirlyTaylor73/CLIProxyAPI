@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -131,5 +132,161 @@ func TestCodexCookiesAreSharedByWebsocketAndHTTP(t *testing.T) {
 	want := []string{"ws ", "http __cf_bm=edge", "ws __cf_bm=edge", "http __cf_bm=edge"}
 	if !slices.Equal(seen, want) {
 		t.Fatalf("cookies = %q, want %q", seen, want)
+	}
+}
+
+// runCodexPoolTest sends one streaming request and returns the first error.
+func runCodexPoolTest(ctx context.Context, exec *CodexAutoExecutor, auth *cliproxyauth.Auth, session string) error {
+	req, opts := codexPoolTestRequest(session)
+	result, errStream := exec.ExecuteStream(ctx, auth, req, opts)
+	if errStream != nil {
+		return errStream
+	}
+	var errChunk error
+	for chunk := range result.Chunks {
+		if errChunk == nil {
+			errChunk = chunk.Err
+		}
+	}
+	return errChunk
+}
+
+func mustRunCodexPoolTest(t *testing.T, exec *CodexAutoExecutor, auth *cliproxyauth.Auth, session string) {
+	t.Helper()
+	if errRun := runCodexPoolTest(t.Context(), exec, auth, session); errRun != nil {
+		t.Fatal(errRun)
+	}
+}
+
+func writeCodexPoolTestSSE(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = io.WriteString(w, "data: "+codexPoolTestCompleted+"\n\n")
+}
+
+func TestCodexHTTPKeepAliveReusesOneConnectionPerAccountAndProxy(t *testing.T) {
+	fake := newFakeChatGPT(t, func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Connection"); got != "" {
+			t.Errorf("Connection header = %q, which the official client never sends", got)
+		}
+		writeCodexPoolTestSSE(w)
+	})
+	exec := NewCodexAutoExecutor(codexPoolTestConfig())
+	first, second := fake.auth("keepalive-a"), fake.auth("keepalive-b")
+	expect := func(want int32, step string) {
+		t.Helper()
+		if got := fake.connections.Load(); got != want {
+			t.Fatalf("%s: connections = %d, want %d", step, got, want)
+		}
+	}
+
+	for range 5 {
+		mustRunCodexPoolTest(t, exec, first, "")
+	}
+	expect(1, "five requests of one account")
+	mustRunCodexPoolTest(t, exec, second, "")
+	expect(2, "another account")
+	moved := first.Clone()
+	moved.ProxyURL = fake.newProxy(t)
+	mustRunCodexPoolTest(t, exec, moved, "")
+	expect(3, "another proxy")
+	renewed := first.Clone()
+	renewed.Metadata["refresh_token"] = "rotated"
+	mustRunCodexPoolTest(t, exec, renewed, "")
+	expect(4, "rotated credential")
+	CloseCodexWebsocketSessionsForAuthID(first.ID, "test")
+	mustRunCodexPoolTest(t, exec, first, "")
+	expect(5, "removed account")
+
+	unpooled := NewCodexAutoExecutor(&config.Config{})
+	for range 2 {
+		mustRunCodexPoolTest(t, unpooled, first, "")
+	}
+	expect(7, "pool disabled")
+	cookiesOnly := codexPoolTestConfig()
+	cookiesOnly.Codex.ConnectionPool.MaxIdleConnsPerHost = new(int)
+	for range 2 {
+		mustRunCodexPoolTest(t, NewCodexAutoExecutor(cookiesOnly), first, "")
+	}
+	expect(9, "cookies only")
+}
+
+func TestCodexHTTPKeepAliveDropsCancelledConnection(t *testing.T) {
+	var requests atomic.Int32
+	fake := newFakeChatGPT(t, func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) > 1 {
+			writeCodexPoolTestSSE(w)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	exec := NewCodexAutoExecutor(codexPoolTestConfig())
+	auth := fake.auth("keepalive-cancel")
+	t.Cleanup(func() { CloseCodexWebsocketSessionsForAuthID(auth.ID, "test") })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req, opts := codexPoolTestRequest("")
+	result, errStream := exec.ExecuteStream(ctx, auth, req, opts)
+	if errStream != nil {
+		t.Fatal(errStream)
+	}
+	<-result.Chunks
+	cancel()
+	for range result.Chunks {
+	}
+	mustRunCodexPoolTest(t, exec, auth, "")
+	if got := fake.connections.Load(); got != 2 {
+		t.Fatalf("connections = %d, want 2", got)
+	}
+}
+
+func TestCodexHTTPKeepAliveRedialsClosedConnectionOnce(t *testing.T) {
+	var requests atomic.Int32
+	var closeFrom, closeTo int32
+	fake := newFakeChatGPT(t, func(w http.ResponseWriter, r *http.Request) {
+		body, errRead := io.ReadAll(r.Body)
+		if errRead != nil || len(body) == 0 {
+			t.Errorf("request body = %q, %v", body, errRead)
+		}
+		if n := requests.Add(1); n >= closeFrom && n <= closeTo {
+			conn, _, errHijack := w.(http.Hijacker).Hijack()
+			if errHijack != nil {
+				t.Error(errHijack)
+				return
+			}
+			_ = conn.Close()
+			return
+		}
+		writeCodexPoolTestSSE(w)
+	})
+	exec := NewCodexAutoExecutor(codexPoolTestConfig())
+	auth := fake.auth("keepalive-stale")
+	t.Cleanup(func() { CloseCodexWebsocketSessionsForAuthID(auth.ID, "test") })
+
+	closeFrom, closeTo = 2, 2
+	mustRunCodexPoolTest(t, exec, auth, "")
+	mustRunCodexPoolTest(t, exec, auth, "")
+	if got := requests.Load(); got != 3 {
+		t.Fatalf("requests = %d, want the closed one to be sent again once", got)
+	}
+	if got := fake.connections.Load(); got != 2 {
+		t.Fatalf("connections = %d, want 2", got)
+	}
+
+	closeFrom, closeTo = 4, 100
+	if errRun := runCodexPoolTest(t.Context(), exec, auth, ""); errRun == nil {
+		t.Fatal("a request that failed twice reported success")
+	}
+	if got := requests.Load(); got != 5 {
+		t.Fatalf("requests = %d, want one repeat", got)
+	}
+	if errRun := runCodexPoolTest(t.Context(), exec, auth, ""); errRun == nil {
+		t.Fatal("a request that failed on a new connection reported success")
+	}
+	if got := requests.Load(); got != 6 {
+		t.Fatalf("requests = %d, want no repeat on a new connection", got)
 	}
 }

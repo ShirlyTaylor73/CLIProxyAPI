@@ -91,6 +91,7 @@ type proxyPoolKind uint8
 const (
 	proxyPoolKindStandard proxyPoolKind = iota
 	proxyPoolKindClaudeCode
+	proxyPoolKindCodex
 )
 
 const (
@@ -229,6 +230,12 @@ func pooledTransport(kind proxyPoolKind, proxyURL string, cfg *config.Config, au
 	if !enabled {
 		return nil, false
 	}
+	return pooledTransportWithSettings(kind, proxyURL, settings, cfg, auth, build)
+}
+
+// pooledTransportWithSettings is pooledTransport for settings that do not come from
+// the credential itself.
+func pooledTransportWithSettings(kind proxyPoolKind, proxyURL string, settings config.ProxyConnectionPoolConfig, cfg *config.Config, auth *cliproxyauth.Auth, build func() (*http.Transport, error)) (*http.Transport, bool) {
 	setting, errParse := proxyutil.Parse(proxyURL)
 	if errParse != nil {
 		return nil, false
@@ -248,7 +255,7 @@ func pooledTransport(kind proxyPoolKind, proxyURL string, cfg *config.Config, au
 	if raw := strings.TrimSpace(settings.IdleConnTimeout); raw != "" {
 		if d, err := time.ParseDuration(raw); err == nil {
 			if d <= 0 {
-				return unpooledTransport(build), true
+				return unpooledTransport(kind, build), true
 			}
 			idle = d
 		} else {
@@ -258,7 +265,7 @@ func pooledTransport(kind proxyPoolKind, proxyURL string, cfg *config.Config, au
 	max := proxyPoolDefaultMaxIdleConnsPerHost
 	if settings.MaxIdleConnsPerHost != nil {
 		if *settings.MaxIdleConnsPerHost <= 0 {
-			return unpooledTransport(build), true
+			return unpooledTransport(kind, build), true
 		}
 		max = *settings.MaxIdleConnsPerHost
 	}
@@ -287,7 +294,7 @@ func pooledTransport(kind proxyPoolKind, proxyURL string, cfg *config.Config, au
 		proxyPoolFence.RLock()
 		defer proxyPoolFence.RUnlock()
 		if cfg.ProxyPoolGeneration != proxyPoolFence.current[cfg.ProxyPoolPublisher] {
-			return unpooledTransport(build), true
+			return unpooledTransport(kind, build), true
 		}
 	}
 	tr, err := proxyTransportCache.Get(key, func() (*http.Transport, error) {
@@ -530,13 +537,15 @@ func authMetadataString(metadata map[string]any, key string) string {
 // generation). It uses the kind's own builder so an unpooled uTLS transport keeps
 // its TLS fingerprint. DisableKeepAlives is always set: no cache owns this transport,
 // so any connection left in its idle list would survive until an idle timer fires.
-func unpooledTransport(build func() (*http.Transport, error)) *http.Transport {
+// The Codex transport already refuses idle connections on its own, and must not send
+// the "Connection: close" header that DisableKeepAlives adds.
+func unpooledTransport(kind proxyPoolKind, build func() (*http.Transport, error)) *http.Transport {
 	tr, errBuild := build()
 	if errBuild != nil {
 		log.Errorf("%v", errBuild)
 		return nil
 	}
-	if tr != nil {
+	if tr != nil && kind != proxyPoolKindCodex {
 		tr.DisableKeepAlives = true
 	}
 	return tr
