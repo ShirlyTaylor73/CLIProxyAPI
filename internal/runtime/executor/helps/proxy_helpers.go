@@ -388,16 +388,7 @@ func proxyPoolScope(auth *cliproxyauth.Auth) string {
 	if auth == nil {
 		return proxyPoolAnonymousScope
 	}
-	var identity string
-	if id := strings.TrimSpace(auth.ID); id != "" {
-		identity = "id:" + id
-	} else if auth.Attributes != nil {
-		if path := strings.TrimSpace(auth.Attributes[cliproxyauth.AttributePath]); path != "" {
-			identity = "path:" + path
-		} else if source := strings.TrimSpace(auth.Attributes[cliproxyauth.AttributeSource]); source != "" {
-			identity = "source:" + source
-		}
-	}
+	identity := proxyPoolIdentity(auth)
 	// Auth.Label is deliberately not used: it is an optional human readable label
 	// with no uniqueness guarantee, so two identities sharing a label would share a
 	// pool. Fold in digested credential material even when an ID/path/source is
@@ -414,6 +405,26 @@ func proxyPoolScope(auth *cliproxyauth.Auth) string {
 		return secret
 	}
 	return proxyPoolAnonymousScope
+}
+
+const proxyPoolIDPrefix = "id:"
+
+// proxyPoolIdentity names the account behind auth independently of its current
+// secrets. It is empty when the record carries no stable name.
+func proxyPoolIdentity(auth *cliproxyauth.Auth) string {
+	if auth == nil {
+		return ""
+	}
+	if id := strings.TrimSpace(auth.ID); id != "" {
+		return proxyPoolIDPrefix + id
+	}
+	if path := strings.TrimSpace(auth.Attributes[cliproxyauth.AttributePath]); path != "" {
+		return "path:" + path
+	}
+	if source := strings.TrimSpace(auth.Attributes[cliproxyauth.AttributeSource]); source != "" {
+		return "source:" + source
+	}
+	return ""
 }
 
 var (

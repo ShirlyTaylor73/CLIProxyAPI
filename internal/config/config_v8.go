@@ -98,6 +98,7 @@ func CredentialConfigPaths() []CredentialConfigPath {
 		{"codex.identity-mode", "upstream.codex.identity-mode"},
 		{"codex.tls-profile", "upstream.codex.tls-profile"},
 		{"codex.isolate-client-ids", "upstream.codex.isolate-client-ids"},
+		{"codex.connection-pool", "upstream.codex.connection-pool"},
 		{"codex.stream-bootstrap-buffering", "upstream.codex.stream-bootstrap-buffering"},
 		{"codex.stream-bootstrap-timeout", "upstream.codex.stream-bootstrap-timeout"},
 		{"codex.orphan-delegation-compatibility", "upstream.codex.orphan-delegation-compatibility"},

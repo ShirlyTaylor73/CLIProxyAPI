@@ -36,17 +36,27 @@ func (e *CodexWebsocketsExecutor) dialCodexWebsocket(ctx context.Context, auth *
 	dialer := newProxyAwareWebsocketDialer(ctx, e.cfg, auth)
 	dialer.HandshakeTimeout = codexResponsesWebsocketHandshakeTO
 	dialer.EnableCompression = true
-	if parsed, errParse := url.Parse(wsURL); errParse == nil && codextls.Enabled(e.cfg) && codextls.IsProtectedHost(parsed.Hostname()) {
+	parsed, errParse := url.Parse(wsURL)
+	if errParse == nil && codextls.Enabled(e.cfg) && codextls.IsProtectedHost(parsed.Hostname()) {
 		codextls.ConfigureWebsocketDialer(dialer, helps.CodexTLSOptions(executionProxyURL(ctx, e.cfg, auth)))
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	conn, resp, err := dialer.DialContext(ctx, wsURL, headers)
+	cookies := helps.CodexCookies(ctx, e.cfg, auth)
+	// Callers log and reuse headers, so the cookies go into a copy.
+	dialHeaders := headers.Clone()
+	if dialHeaders == nil {
+		dialHeaders = make(http.Header)
+	}
+	cookies.Attach(parsed, dialHeaders)
+	conn, resp, err := dialer.DialContext(ctx, wsURL, dialHeaders)
 	if err != nil {
 		cliproxyexecutor.MarkUpstreamAttempt(ctx)
 	}
 	if resp != nil {
+		// A rejected upgrade can also refresh the edge cookies.
+		cookies.Collect(parsed, resp.Header)
 		helps.RecordCodexTurnState(ctx, e.cfg, auth, resp.Header)
 	}
 	closer := newWebsocketConnectionCloser(conn)

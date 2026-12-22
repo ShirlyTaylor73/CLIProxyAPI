@@ -221,6 +221,7 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 	if oldIsolate, newIsolate := oldCfg.Codex.ClientIDIsolationEnabled(), newCfg.Codex.ClientIDIsolationEnabled(); oldIsolate != newIsolate {
 		changes = append(changes, fmt.Sprintf("codex.isolate-client-ids: %t -> %t", oldIsolate, newIsolate))
 	}
+	changes = append(changes, codexConnectionPoolChanges(oldCfg.Codex.ConnectionPool, newCfg.Codex.ConnectionPool)...)
 	if oldCfg.Codex.StreamBootstrapBuffering != newCfg.Codex.StreamBootstrapBuffering {
 		changes = append(changes, fmt.Sprintf("codex.stream-bootstrap-buffering: %t -> %t", oldCfg.Codex.StreamBootstrapBuffering, newCfg.Codex.StreamBootstrapBuffering))
 	}
@@ -944,4 +945,25 @@ func formatURL(raw string) string {
 		return host
 	}
 	return scheme + "://" + host
+}
+
+func codexConnectionPoolChanges(oldPool, newPool config.CodexConnectionPoolConfig) []string {
+	var changes []string
+	if oldEnabled, newEnabled := displayOptional(oldPool.Enabled), displayOptional(newPool.Enabled); oldEnabled != newEnabled {
+		changes = append(changes, fmt.Sprintf("codex.connection-pool.enabled: %s -> %s", oldEnabled, newEnabled))
+	}
+	if oldPool.IdleConnTimeout != newPool.IdleConnTimeout {
+		changes = append(changes, fmt.Sprintf("codex.connection-pool.idle-conn-timeout: %q -> %q", oldPool.IdleConnTimeout, newPool.IdleConnTimeout))
+	}
+	if oldMax, newMax := displayOptional(oldPool.MaxIdleConnsPerHost), displayOptional(newPool.MaxIdleConnsPerHost); oldMax != newMax {
+		changes = append(changes, fmt.Sprintf("codex.connection-pool.max-idle-conns-per-host: %s -> %s", oldMax, newMax))
+	}
+	return changes
+}
+
+func displayOptional[T any](value *T) string {
+	if value == nil {
+		return "<nil>"
+	}
+	return fmt.Sprint(*value)
 }

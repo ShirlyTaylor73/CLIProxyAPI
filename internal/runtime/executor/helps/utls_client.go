@@ -585,7 +585,7 @@ func NewUtlsHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyau
 		Transport: &fallbackRoundTripper{
 			anthropic:   anthropicRT,
 			anthropicFn: anthropicFn,
-			codex:       codexRT,
+			codex:       CodexCookies(ctx, cfg, auth).RoundTripper(codexRT),
 			fallback:    standardTransport,
 			fallbackFn:  fallbackFn,
 			chromeTLS:   !codextls.Enabled(cfg),

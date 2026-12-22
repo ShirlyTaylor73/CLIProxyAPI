@@ -518,6 +518,13 @@ upstream:
     # keep their relations, but one client no longer shows the same IDs on several accounts.
     # Applies to ChatGPT logins only. Turning it on or off restarts the upstream prompt cache once.
     isolate-client-ids: true
+    # Keep state between the requests of one ChatGPT account, like the official client does.
+    # Nothing is shared between accounts or between proxies, and nothing is written to disk.
+    # Disabled (default): every request dials a new connection and response cookies are ignored.
+    # Enabled: the infrastructure cookies of chatgpt.com (Cloudflare's service cookies and the
+    # __oailb routing cookie, no other) are returned on the account's later requests.
+    connection-pool:
+      enabled: false
     # Hold back the frames that carry nothing the client has seen - the handshake (response.created,
     # response.in_progress, the websocket metadata frames), keepalive heartbeats, and the *.added
     # announcements of an item or part that is still empty - until the upstream emits its first

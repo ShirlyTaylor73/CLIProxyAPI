@@ -447,6 +447,9 @@ type CodexConfig struct {
 	// IsolateClientIDs gives each ChatGPT account its own device, session, thread and turn
 	// IDs, derived from the client's IDs. Unset means enabled.
 	IsolateClientIDs *bool `yaml:"isolate-client-ids,omitempty" json:"isolate-client-ids,omitempty"`
+	// ConnectionPool keeps edge cookies and idle connections for ChatGPT accounts between
+	// requests. Nothing is shared between accounts or proxies. Defaults to disabled.
+	ConnectionPool CodexConnectionPoolConfig `yaml:"connection-pool,omitempty" json:"connection-pool,omitempty"`
 	// StreamBootstrapBuffering holds back the frames that arrive before generation starts, none of
 	// which the client has seen anything from - the handshake (response.created, response.in_progress,
 	// the websocket metadata frames), keepalive heartbeats, and the *.added announcements of an item
@@ -489,6 +492,21 @@ type CodexConfig struct {
 	// for Codex Sign in with ChatGPT (SIWC) OAuth authorization and API requests.
 	// Defaults to "CLIProxyAPI".
 	SignInWithChatGPTIdentifier string `yaml:"signin-with-chatgpt-identifier,omitempty" json:"signin-with-chatgpt-identifier,omitempty"`
+}
+
+// CodexConnectionPoolConfig controls what is kept between requests of one ChatGPT account.
+type CodexConnectionPoolConfig struct {
+	// Enabled turns the pool on. Defaults to false: every request dials a new connection
+	// and no cookie is kept.
+	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+
+	// IdleConnTimeout is how long an unused connection stays open.
+	// Defaults to "90s", like the official client, and is capped at 600s.
+	IdleConnTimeout string `yaml:"idle-conn-timeout,omitempty" json:"idle-conn-timeout,omitempty"`
+
+	// MaxIdleConnsPerHost is the number of idle HTTP connections kept per account.
+	// Defaults to 2. Zero or negative values keep no connections, only cookies.
+	MaxIdleConnsPerHost *int `yaml:"max-idle-conns-per-host,omitempty" json:"max-idle-conns-per-host,omitempty"`
 }
 
 // Values accepted by CodexConfig.IdentityMode.

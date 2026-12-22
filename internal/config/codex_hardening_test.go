@@ -38,3 +38,26 @@ func TestCodexClientIDIsolationDefaultsToEnabled(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexConnectionPoolSettings(t *testing.T) {
+	for _, raw := range []string{
+		"upstream: {codex: {connection-pool: {enabled: true, idle-conn-timeout: 45s, max-idle-conns-per-host: 3}}}\n",
+		"codex: {connection-pool: {enabled: true, idle-conn-timeout: 45s, max-idle-conns-per-host: 3}}\n",
+	} {
+		cfg, errParse := ParseConfigBytes([]byte(raw))
+		if errParse != nil {
+			t.Fatal(errParse)
+		}
+		pool := cfg.Codex.ConnectionPool
+		if pool.Enabled == nil || !*pool.Enabled || pool.IdleConnTimeout != "45s" || pool.MaxIdleConnsPerHost == nil || *pool.MaxIdleConnsPerHost != 3 {
+			t.Errorf("%q: pool = %+v", raw, pool)
+		}
+	}
+	cfg, errParse := ParseConfigBytes([]byte("port: 1\n"))
+	if errParse != nil {
+		t.Fatal(errParse)
+	}
+	if cfg.Codex.ConnectionPool != (CodexConnectionPoolConfig{}) {
+		t.Errorf("default pool = %+v", cfg.Codex.ConnectionPool)
+	}
+}

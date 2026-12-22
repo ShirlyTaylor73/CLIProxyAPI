@@ -1371,6 +1371,7 @@ func closeCodexWebsocketSessionsInStoreForAuthID(store *codexWebsocketSessionSto
 	if authID == "" || store == nil {
 		return
 	}
+	helps.CloseCodexAuthConnections(authID)
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		reason = "auth_removed"

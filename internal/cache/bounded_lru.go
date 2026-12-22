@@ -105,6 +105,27 @@ func (cache *BoundedLRU[K, V]) Delete(key K) bool {
 	return true
 }
 
+// DeleteMatching removes every entry whose key satisfies match and returns the count.
+func (cache *BoundedLRU[K, V]) DeleteMatching(match func(K) bool) int {
+	cache.mu.Lock()
+	var removed []boundedLRUEntry[K, V]
+	for key, element := range cache.entries {
+		if match(key) {
+			removed = append(removed, element.Value.(boundedLRUEntry[K, V]))
+			delete(cache.entries, key)
+			cache.order.Remove(element)
+		}
+	}
+	cache.mu.Unlock()
+
+	if cache.onEvict != nil {
+		for _, entry := range removed {
+			cache.onEvict(entry.key, entry.value)
+		}
+	}
+	return len(removed)
+}
+
 func (cache *BoundedLRU[K, V]) Len() int {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
