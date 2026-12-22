@@ -453,7 +453,8 @@ func TestIssue7600ManagerAppliesNestedOverloadCooldownInsteadOf60sFallback(t *te
 	if state == nil || !state.Unavailable {
 		t.Fatalf("expected model state to enter cooldown, got %+v", state)
 	}
-	if state.NextRetryAfter.Before(before.Add(300*time.Second)) || state.NextRetryAfter.After(before.Add(350*time.Second)) {
-		t.Fatalf("NextRetryAfter = %v (remaining %v), want ~326s from %v (must not fall back to 60s)", state.NextRetryAfter, state.NextRetryAfter.Sub(before), before)
+	// Codex cooldowns get 5-10% jitter on top of the upstream value: 326s becomes 342-359s.
+	if state.NextRetryAfter.Before(before.Add(326*time.Second)) || state.NextRetryAfter.After(before.Add(365*time.Second)) {
+		t.Fatalf("NextRetryAfter = %v (remaining %v), want 326s plus 5-10%% from %v (must not fall back to 60s)", state.NextRetryAfter, state.NextRetryAfter.Sub(before), before)
 	}
 }
