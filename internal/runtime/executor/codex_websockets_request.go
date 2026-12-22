@@ -141,10 +141,11 @@ func applyCodexWebsocketHeaders(ctx context.Context, headers http.Header, auth *
 	if nativeRequest {
 		misc.EnsureHeader(headers, ginHeaders, codexResponsesLiteHeader, "")
 	}
+	fallbackUserAgent, fallbackOriginator := codexFallbackIdentity(cfg, auth)
 	if isAPIKey {
 		ensureHeaderWithPriority(headers, ginHeaders, "User-Agent", "", "")
 	} else {
-		ensureHeaderWithConfigPrecedence(headers, ginHeaders, "User-Agent", cfgUserAgent, codexUserAgent)
+		ensureHeaderWithConfigPrecedence(headers, ginHeaders, "User-Agent", cfgUserAgent, fallbackUserAgent)
 	}
 
 	betaHeader := strings.TrimSpace(headers.Get("OpenAI-Beta"))
@@ -174,7 +175,7 @@ func applyCodexWebsocketHeaders(ctx context.Context, headers http.Header, auth *
 	if originator := strings.TrimSpace(ginHeaders.Get("Originator")); originator != "" {
 		headers.Set("Originator", originator)
 	} else if !isAPIKey {
-		headers.Set("Originator", codexOriginator)
+		headers.Set("Originator", fallbackOriginator)
 	}
 	if !isAPIKey {
 		if auth != nil && auth.Metadata != nil {
@@ -192,7 +193,7 @@ func applyCodexWebsocketHeaders(ctx context.Context, headers http.Header, auth *
 	}
 	req := (&http.Request{Header: headers}).WithContext(ctx)
 	util.ApplyCustomHeadersFromAttrs(req, attrs, ginHeaders)
-	applyCodexCloakingHeaders(headers, cfg, auth)
+	applyCodexCloakingHeaders(headers, cfg, auth, ginHeaders)
 
 	return headers
 }

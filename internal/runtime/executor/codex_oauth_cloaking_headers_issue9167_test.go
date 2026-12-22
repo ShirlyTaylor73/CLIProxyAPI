@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexidentity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
@@ -84,7 +85,7 @@ func TestCodexCloakingRespectsConfiguredOAuthUserAgent(t *testing.T) {
 			},
 			token:    "oauth-token",
 			wantUA:   "codex_cli_rs/0.178.0",
-			wantOrig: codexOriginator,
+			wantOrig: "codex_cli_rs",
 		},
 		{
 			name: "unset_oauth_uses_builtin",
@@ -93,8 +94,8 @@ func TestCodexCloakingRespectsConfiguredOAuthUserAgent(t *testing.T) {
 				Provider: "codex",
 			},
 			token:    "oauth-token",
-			wantUA:   codexUserAgent,
-			wantOrig: codexOriginator,
+			wantUA:   codexidentity.Default(nil).UserAgent,
+			wantOrig: codexidentity.Default(nil).Originator,
 		},
 		{
 			name: "blank_oauth_uses_builtin",
@@ -105,8 +106,8 @@ func TestCodexCloakingRespectsConfiguredOAuthUserAgent(t *testing.T) {
 				Provider: "codex",
 			},
 			token:    "oauth-token",
-			wantUA:   codexUserAgent,
-			wantOrig: codexOriginator,
+			wantUA:   codexidentity.Default(nil).UserAgent,
+			wantOrig: codexidentity.Default(nil).Originator,
 		},
 		{
 			name: "api_key_ignores_oauth_default",
@@ -126,14 +127,14 @@ func TestCodexCloakingRespectsConfiguredOAuthUserAgent(t *testing.T) {
 			wantOrig: codexOriginator,
 		},
 		{
-			name: "nil_auth_ignores_oauth_default",
+			name: "nil_auth_uses_oauth_default",
 			cfg: &config.Config{
 				CodexHeaderDefaults: config.CodexHeaderDefaults{UserAgent: "codex_cli_rs/0.178.0"},
 			},
 			auth:     nil,
 			token:    "oauth-token",
-			wantUA:   codexUserAgent,
-			wantOrig: codexOriginator,
+			wantUA:   "codex_cli_rs/0.178.0",
+			wantOrig: "codex_cli_rs",
 		},
 		{
 			name: "disabled_cloaking_keeps_existing_headers",

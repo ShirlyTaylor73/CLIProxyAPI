@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/klauspost/compress/zstd"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexidentity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/httpfetch"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
@@ -30,6 +31,7 @@ import (
 )
 
 const (
+	// Identity sent with API-key credentials. ChatGPT accounts use internal/codexidentity.
 	codexUserAgent             = "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
 	codexOriginator            = "codex-tui"
 	codexDefaultImageToolModel = "gpt-image-2"
@@ -162,8 +164,10 @@ func (e *CodexExecutor) PrepareRequest(req *http.Request, auth *cliproxyauth.Aut
 	}
 	reqCtx := e.withCodexExtraUserAgents(req.Context())
 	apiKey, _ := codexCredsForRequest(reqCtx, auth, req.Header)
-	if codexUseSIWCForRequest(reqCtx, auth, req.Header) && req.URL != nil && req.URL.Scheme == "https" &&
+	useSIWC := codexUseSIWCForRequest(reqCtx, auth, req.Header)
+	if useSIWC && req.URL != nil && req.URL.Scheme == "https" &&
 		req.URL.Host == "chatgpt.com" && req.URL.Path == "/backend-api/codex/alpha/search" {
+		useSIWC = false
 		// ChatGPT Alpha Search requires the original OAuth partition, not SIWC.
 		apiKey, _ = auth.Metadata["access_token"].(string)
 		if strings.TrimSpace(apiKey) == "" {
@@ -181,7 +185,13 @@ func (e *CodexExecutor) PrepareRequest(req *http.Request, auth *cliproxyauth.Aut
 	if auth != nil {
 		attrs = auth.Attributes
 	}
-	util.ApplyCustomHeadersFromAttrs(req, attrs)
+	if !useSIWC {
+		clientHeaders := req.Header.Clone()
+		util.ApplyCustomHeadersFromAttrs(req, attrs)
+		helps.ApplyCodexIdentityToRequest(req, e.cfg, auth, clientHeaders)
+	} else {
+		util.ApplyCustomHeadersFromAttrs(req, attrs)
+	}
 	alignCodexContentEncoding(req)
 	return nil
 }
@@ -460,11 +470,10 @@ func doCodexRequest(client httpfetch.Doer, req *http.Request, upstreamBody []byt
 
 func applyCodexHeaders(r *http.Request, auth *cliproxyauth.Auth, token string, stream bool, cfg *config.Config, clientHeaders ...http.Header) {
 	var ginHeaders http.Header
-	if len(clientHeaders) > 0 && clientHeaders[0] != nil {
+	if len(clientHeaders) > 0 {
 		ginHeaders = clientHeaders[0]
-	} else if ginCtx, ok := r.Context().Value("gin").(*gin.Context); ok && ginCtx != nil && ginCtx.Request != nil {
-		ginHeaders = ginCtx.Request.Header
 	}
+	ginHeaders = codexClientHeaders(r.Context(), ginHeaders)
 	applyCodexHeadersWithSIWC(r, auth, codexUseSIWCForRequest(r.Context(), auth, ginHeaders), token, stream, cfg, ginHeaders)
 }
 
@@ -681,7 +690,8 @@ func applyCodexHeadersWithSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC
 	misc.EnsureHeader(r.Header, ginHeaders, "X-Openai-Internal-Codex-Responses-Lite", "")
 
 	cfgUserAgent, _ := codexHeaderDefaults(cfg, auth)
-	ensureHeaderWithConfigPrecedence(r.Header, ginHeaders, "User-Agent", cfgUserAgent, codexUserAgent)
+	fallbackUserAgent, fallbackOriginator := codexFallbackIdentity(cfg, auth)
+	ensureHeaderWithConfigPrecedence(r.Header, ginHeaders, "User-Agent", cfgUserAgent, fallbackUserAgent)
 
 	if stream {
 		r.Header.Set("Accept", "text/event-stream")
@@ -694,7 +704,7 @@ func applyCodexHeadersWithSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC
 	if originator := strings.TrimSpace(ginHeaders.Get("Originator")); originator != "" {
 		r.Header.Set("Originator", originator)
 	} else if !isAPIKey {
-		r.Header.Set("Originator", codexOriginator)
+		r.Header.Set("Originator", fallbackOriginator)
 	}
 	if !isAPIKey {
 		if auth != nil && auth.Metadata != nil {
@@ -708,7 +718,7 @@ func applyCodexHeadersWithSIWC(r *http.Request, auth *cliproxyauth.Auth, useSIWC
 		attrs = auth.Attributes
 	}
 	util.ApplyCustomHeadersFromAttrs(r, attrs, ginHeaders)
-	applyCodexCloakingHeaders(r.Header, cfg, auth)
+	applyCodexCloakingHeaders(r.Header, cfg, auth, ginHeaders)
 }
 
 const codexRoutingHintHeader = "X-Codex-Routing-Hint"
@@ -783,16 +793,57 @@ func isCodexCloakingDisabled(cfg *config.Config, auth *cliproxyauth.Auth) bool {
 	return false
 }
 
-func applyCodexCloakingHeaders(headers http.Header, cfg *config.Config, auth *cliproxyauth.Auth) {
-	if headers == nil || cfg == nil || isCodexCloakingDisabled(cfg, auth) {
+func applyCodexCloakingHeaders(headers http.Header, cfg *config.Config, auth *cliproxyauth.Auth, clientHeaders http.Header) {
+	if headers == nil {
 		return
 	}
-	userAgent := codexUserAgent
-	if cfgUserAgent, _ := codexHeaderDefaults(cfg, auth); cfgUserAgent != "" {
-		userAgent = cfgUserAgent
+	if !codexAuthUsesAPIKey(auth) {
+		if identity, ok := helps.ResolveCodexIdentity(cfg, auth, clientHeaders); ok {
+			identity.Apply(headers, codexidentity.EndpointCodex)
+		}
+		return
 	}
-	headers.Set("User-Agent", userAgent)
+	if cfg == nil || isCodexCloakingDisabled(cfg, auth) {
+		return
+	}
+	headers.Set("User-Agent", codexUserAgent)
 	headers.Set("Originator", codexOriginator)
+}
+
+// codexFallbackIdentity returns the identity for clients that sent none.
+func codexFallbackIdentity(cfg *config.Config, auth *cliproxyauth.Auth) (userAgent, originator string) {
+	if codexAuthUsesAPIKey(auth) {
+		return codexUserAgent, codexOriginator
+	}
+	identity := codexidentity.Default(cfg)
+	return identity.UserAgent, identity.Originator
+}
+
+// codexClientHeaders returns the downstream request headers.
+func codexClientHeaders(ctx context.Context, clientHeaders http.Header) http.Header {
+	if clientHeaders != nil {
+		return clientHeaders
+	}
+	if ginCtx, ok := ctx.Value("gin").(*gin.Context); ok && ginCtx != nil && ginCtx.Request != nil {
+		return ginCtx.Request.Header
+	}
+	return nil
+}
+
+// finalizeCodexHeaders is the last step that changes identity headers. Remote model
+// catalogs can deliver header overrides at any time, so it must run after them.
+func finalizeCodexHeaders(ctx context.Context, headers http.Header, cfg *config.Config, auth *cliproxyauth.Auth, modelName string, clientHeaders http.Header) {
+	applyModelHeaderOverrides(headers, modelName)
+	clientHeaders = codexClientHeaders(ctx, clientHeaders)
+	if headers == nil || codexAuthUsesAPIKey(auth) || codexUseSIWCForRequest(ctx, auth, clientHeaders) {
+		return
+	}
+	applyCodexCloakingHeaders(headers, cfg, auth, clientHeaders)
+	// The official client sends no Connection header and only these encodings.
+	headers.Del("Connection")
+	if headers.Get("Accept-Encoding") != "" {
+		headers.Set("Accept-Encoding", "zstd,gzip")
+	}
 }
 
 func normalizeCodexInstructions(body []byte, nativeRequest ...bool) []byte {

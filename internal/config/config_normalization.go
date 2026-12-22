@@ -82,6 +82,13 @@ func (cfg *Config) SanitizeCodexHeaderDefaults() {
 	cfg.CodexHeaderDefaults.UserAgent = strings.TrimSpace(cfg.CodexHeaderDefaults.UserAgent)
 	cfg.CodexHeaderDefaults.BetaFeatures = strings.TrimSpace(cfg.CodexHeaderDefaults.BetaFeatures)
 	cfg.Codex.SignInWithChatGPTIdentifier = strings.TrimSpace(cfg.Codex.SignInWithChatGPTIdentifier)
+	switch mode := strings.ToLower(strings.TrimSpace(cfg.Codex.IdentityMode)); mode {
+	case "", CodexIdentityAuto, CodexIdentityEnforce, CodexIdentityPassthrough:
+		cfg.Codex.IdentityMode = mode
+	default:
+		log.Warnf("config: unsupported codex identity-mode %q, using %q", mode, CodexIdentityAuto)
+		cfg.Codex.IdentityMode = ""
+	}
 	switch profile := strings.ToLower(strings.TrimSpace(cfg.Codex.TLSProfile)); profile {
 	case "", CodexTLSProfileCodex, CodexTLSProfileChrome:
 		cfg.Codex.TLSProfile = profile

@@ -24,6 +24,7 @@ import (
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	"github.com/google/uuid"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexidentity"
 )
 
 const (
@@ -44,9 +45,7 @@ const (
 
 	mcpProtocolVersion = "2025-06-18"
 	mcpClientName      = "codex-mcp-client"
-	mcpClientVersion   = "0.177.4"
 	productSKU         = "codex"
-	originator         = "codex_cli_rs"
 
 	viewResolution = 360
 	maxFrames      = 12
@@ -80,6 +79,10 @@ type Remote struct {
 	Client    *http.Client
 	Token     string
 	AccountID string
+	// Identity is the client the account requests claim to come from.
+	Identity codexidentity.Identity
+	// ClientVersion is the version of the MCP client inside that client.
+	ClientVersion string
 }
 
 // Upload stores data as a Codex file and returns its sediment:// reference.
@@ -236,6 +239,9 @@ func (r Remote) setAuthHeaders(header http.Header) {
 	header.Set("Authorization", "Bearer "+strings.TrimSpace(r.Token))
 	if accountID := strings.TrimSpace(r.AccountID); accountID != "" {
 		header.Set("ChatGPT-Account-ID", accountID)
+	}
+	if r.Identity.UserAgent != "" {
+		header.Set("User-Agent", r.Identity.UserAgent)
 	}
 }
 
@@ -427,7 +433,7 @@ func (s *mcpSession) initialize(ctx context.Context) error {
 		"params.protocolVersion", mcpProtocolVersion,
 		"params.clientInfo.name", mcpClientName,
 		"params.clientInfo.title", "Codex",
-		"params.clientInfo.version", mcpClientVersion,
+		"params.clientInfo.version", s.remote.ClientVersion,
 	); err != nil {
 		return err
 	}
@@ -520,7 +526,8 @@ func (s *mcpSession) post(ctx context.Context, body []byte, id string) ([]byte, 
 func (s *mcpSession) setHeaders(header http.Header) {
 	s.remote.setAuthHeaders(header)
 	header.Set("X-OpenAI-Product-Sku", productSKU)
-	header.Set("originator", originator)
+	header.Set("User-Agent", mcpClientName+"/"+s.remote.ClientVersion)
+	header.Set("originator", s.remote.Identity.Originator)
 	if s.sessionID != "" {
 		header.Set("Mcp-Session-Id", s.sessionID)
 	}

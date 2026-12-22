@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/api"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexidentity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/home"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/redisqueue"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
@@ -533,6 +534,7 @@ func (s *Service) startModelCatalogUpdaters(ctx context.Context) {
 	}
 	executor.StartXAIVersionUpdater(ctx, proxyURL)
 	sdkAuth.StartAntigravityVersionUpdaterWithProxyProvider(ctx, s.currentProxyURL)
+	codexidentity.StartVersionUpdater(ctx, s.currentConfig)
 }
 
 func (s *Service) currentProxyURL() string {

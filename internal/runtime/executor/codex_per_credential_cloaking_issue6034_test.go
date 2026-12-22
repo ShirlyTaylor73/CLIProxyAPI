@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexidentity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
@@ -269,11 +270,11 @@ func TestCodexPerCredentialDisableCloaking_OAuthUnaffectedByAPIKeyOverride(t *te
 	applyCodexHeadersFromSources(req, oauthAuth, "oauth-token", false, cfg, nil)
 
 	// OAuth credential must remain cloaked with official Codex identity
-	if got := req.Header.Get("User-Agent"); got != codexUserAgent {
-		t.Errorf("OAuth User-Agent = %q, want %q", got, codexUserAgent)
+	if got := req.Header.Get("User-Agent"); got != codexidentity.Default(cfg).UserAgent {
+		t.Errorf("OAuth User-Agent = %q, want %q", got, codexidentity.Default(cfg).UserAgent)
 	}
-	if got := req.Header.Get("Originator"); got != codexOriginator {
-		t.Errorf("OAuth Originator = %q, want %q", got, codexOriginator)
+	if got := req.Header.Get("Originator"); got != codexidentity.Default(cfg).Originator {
+		t.Errorf("OAuth Originator = %q, want %q", got, codexidentity.Default(cfg).Originator)
 	}
 }
 

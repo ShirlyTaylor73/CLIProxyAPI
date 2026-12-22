@@ -17,6 +17,7 @@ import (
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexidentity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/codextls"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
@@ -36,6 +37,7 @@ const (
 // It manages the HTTP client and provides methods for generating authorization URLs,
 // exchanging authorization codes for tokens, and refreshing access tokens.
 type CodexAuth struct {
+	cfg               *config.Config
 	httpClient        *http.Client
 	siwcAgentNameHint string
 	refreshJournal    RefreshJournal
@@ -65,6 +67,7 @@ func NewCodexAuthWithProxyURL(cfg *config.Config, proxyURL string) *CodexAuth {
 		journal = &FileRefreshJournal{Dir: cfg.AuthDir}
 	}
 	return &CodexAuth{
+		cfg:               cfg,
 		httpClient:        NewAccountHTTPClient(cfg, effectiveProxyURL),
 		siwcAgentNameHint: agentNameHint,
 		refreshJournal:    journal,
@@ -79,6 +82,11 @@ func NewAccountHTTPClient(cfg *config.Config, proxyURL string) *http.Client {
 		return &http.Client{Transport: codextls.NewHTTPTransport(codextls.Options{ProxyURL: proxyURL})}
 	}
 	return util.SetProxy(&config.SDKConfig{ProxyURL: proxyURL}, &http.Client{})
+}
+
+// SetAccountIdentityHeaders identifies an auth.openai.com request as the Codex client.
+func SetAccountIdentityHeaders(cfg *config.Config, headers http.Header) {
+	codexidentity.Default(cfg).Apply(headers, codexidentity.EndpointAuth)
 }
 
 // GenerateAuthURL creates the OAuth authorization URL with PKCE (Proof Key for Code Exchange).
@@ -140,6 +148,7 @@ func (o *CodexAuth) ExchangeCodeForTokensWithRedirect(ctx context.Context, code,
 
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
+	SetAccountIdentityHeaders(o.cfg, req.Header)
 
 	resp, err := o.httpClient.Do(req)
 	if err != nil {
@@ -252,6 +261,7 @@ func (o *CodexAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken 
 
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
+	SetAccountIdentityHeaders(o.cfg, req.Header)
 
 	resp, errDo := o.doRefreshRequest(req)
 	if errDo != nil {

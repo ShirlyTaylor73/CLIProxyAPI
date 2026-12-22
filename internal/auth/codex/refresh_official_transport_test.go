@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	utls "github.com/refraction-networking/utls"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexidentity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/codextls"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
@@ -54,8 +55,12 @@ func TestRefreshInvalidProxyDoesNotConsumeGrant(t *testing.T) {
 	t.Cleanup(codextls.OverrideTLSConfigForTest(&utls.Config{InsecureSkipVerify: true}))
 
 	var calls atomic.Int32
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
+		identity := codexidentity.Default(nil)
+		if r.UserAgent() != identity.UserAgent || r.Header.Get("Originator") != identity.Originator || r.Header.Get("Version") != "" {
+			t.Errorf("account request identity = %v", r.Header)
+		}
 		_, _ = io.WriteString(w, `{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}`)
 	}))
 	t.Cleanup(server.Close)

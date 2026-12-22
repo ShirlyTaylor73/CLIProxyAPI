@@ -31,6 +31,7 @@ import (
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	codexauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexidentity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
@@ -43,9 +44,6 @@ import (
 const (
 	codexModelsBaseURL           = "https://chatgpt.com/backend-api/codex"
 	codexModelsPath              = "/models"
-	defaultClientVersion         = "0.177.1"
-	defaultCodexUserAgent        = "codex_cli_rs/0.177.1 (Mac OS 26.3.1; arm64) iTerm.app/3.6.9"
-	defaultCodexOriginator       = "codex_cli_rs"
 	accessTokenRefreshLeeway     = 30 * time.Second
 	baselineModelSlug            = "gpt-5.5"
 	baselineModelVisibility      = "list"
@@ -68,7 +66,7 @@ func main() {
 	flag.StringVar(&authsDir, "auths-dir", "", "Directory containing auth JSON files (overrides config auth-dir)")
 	flag.StringVar(&configPath, "config", "", "Configure File Path")
 	flag.StringVar(&outputPath, "output", "codex_client_models.json", "Output JSON file path")
-	flag.StringVar(&clientVersion, "client-version", defaultClientVersion, "Codex client_version query value")
+	flag.StringVar(&clientVersion, "client-version", codexidentity.LatestVersion(), "Codex client_version query value")
 	flag.BoolVar(&pretty, "pretty", true, "Pretty-print the output JSON")
 	flag.Parse()
 	authsDirOverridden := false
@@ -266,8 +264,7 @@ func fetchModels(ctx context.Context, auth *coreauth.Auth, accessToken, clientVe
 	httpReq.Close = true
 	httpReq.Header.Set("Accept", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+accessToken)
-	httpReq.Header.Set("Originator", defaultCodexOriginator)
-	httpReq.Header.Set("User-Agent", defaultCodexUserAgent)
+	codexidentity.Default(nil).Apply(httpReq.Header, codexidentity.EndpointCodex)
 	if accountID := metaStringValue(auth.Metadata, "account_id"); accountID != "" {
 		httpReq.Header.Set("Chatgpt-Account-Id", accountID)
 	}

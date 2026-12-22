@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/gorilla/websocket"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexidentity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -93,6 +94,10 @@ func TestCodexHTTPHeaderPassthrough_Issue8878(t *testing.T) {
 					"X-Codex-Turn-Metadata": `{"turn_id":"turn-8878"}`,
 					"X-Codex-Beta-Features": "responses_websockets,multi_agent",
 					"Version":               "0.174.0",
+				}
+				if !disableCloaking {
+					// The client's version must match the rewritten identity.
+					wantSingleHeaders["Version"] = codexidentity.LatestVersion()
 				}
 				for key, want := range wantSingleHeaders {
 					if val := got.Get(key); val != want {
@@ -245,6 +250,9 @@ func TestCodexWebsocketHeaderPassthrough_Issue8878(t *testing.T) {
 					"X-Codex-Turn-Metadata": `{"turn_id":"turn-ws-8878"}`,
 					"X-Codex-Beta-Features": "responses_websockets,multi_agent",
 					"Version":               "0.174.0",
+				}
+				if !disableCloaking {
+					wantSingleHeaders["Version"] = codexidentity.LatestVersion()
 				}
 				for key, want := range wantSingleHeaders {
 					if val := got.Get(key); val != want {

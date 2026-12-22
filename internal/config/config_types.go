@@ -435,6 +435,11 @@ type CodexConfig struct {
 	UpstreamRequestCompressionMinBytes int `yaml:"upstream-request-compression-min-bytes,omitempty" json:"upstream-request-compression-min-bytes,omitempty"`
 	// DisableCodexCloaking disables forcing the official Codex identity headers on HTTP/SSE and WebSocket requests.
 	DisableCodexCloaking bool `yaml:"disable-codex-cloaking" json:"disable-codex-cloaking"`
+	// IdentityMode controls User-Agent, Originator and Version for ChatGPT accounts:
+	// "auto" (default) forwards supported official clients and rewrites everything else,
+	// "enforce" always rewrites, and "passthrough" never does. DisableCodexCloaking and
+	// its per-credential override take precedence and mean passthrough.
+	IdentityMode string `yaml:"identity-mode,omitempty" json:"identity-mode,omitempty"`
 	// TLSProfile selects the TLS and HTTP wire format used for OpenAI account endpoints.
 	// "codex" (default) matches the official Linux client; "chrome" keeps the older
 	// browser fingerprint as a rollback option.
@@ -482,6 +487,13 @@ type CodexConfig struct {
 	// Defaults to "CLIProxyAPI".
 	SignInWithChatGPTIdentifier string `yaml:"signin-with-chatgpt-identifier,omitempty" json:"signin-with-chatgpt-identifier,omitempty"`
 }
+
+// Values accepted by CodexConfig.IdentityMode.
+const (
+	CodexIdentityAuto        = "auto"
+	CodexIdentityEnforce     = "enforce"
+	CodexIdentityPassthrough = "passthrough"
+)
 
 // Values accepted by CodexConfig.TLSProfile.
 const (

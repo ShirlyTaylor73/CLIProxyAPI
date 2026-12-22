@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/MoeForge/moego/ojson"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexidentity"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexvideo"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
@@ -131,7 +132,18 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	if strings.TrimSpace(token) == "" || strings.TrimSpace(account) == "" {
 		return resp, codexvideo.ErrUnsupported
 	}
-	remote := codexvideo.Remote{Client: helps.NewUtlsHTTPClient(ctx, e.cfg, auth, 0), Token: token, AccountID: account}
+	identity, ok := helps.ResolveCodexIdentity(e.cfg, auth, codexClientHeaders(ctx, opts.Headers))
+	if !ok {
+		identity = codexidentity.Default(e.cfg)
+	}
+	clientVersion := identity.Version
+	if clientVersion == "" {
+		clientVersion = codexidentity.LatestVersion()
+	}
+	remote := codexvideo.Remote{
+		Client: helps.NewUtlsHTTPClient(ctx, e.cfg, auth, 0), Token: token, AccountID: account,
+		Identity: identity, ClientVersion: clientVersion,
+	}
 	payload, err := codexvideo.Run(ctx, req.Payload, remote, func(body []byte, video *codexvideo.Turn) ([]byte, error) {
 		req.Payload, opts.OriginalRequest = body, body
 		turn, errTurn := e.executeTurn(ctx, auth, req, opts, video)
@@ -292,7 +304,7 @@ func (e *CodexExecutor) executeTurn(ctx context.Context, auth *cliproxyauth.Auth
 	prepareHeaders := func(request *http.Request) {
 		applyCodexHeaders(request, auth, apiKey, true, e.cfg, opts.Headers)
 		applyCodexRoutingHint(ctx, request.Header, auth, upstreamModel, upstreamBody, opts.Headers)
-		applyModelHeaderOverrides(request.Header, upstreamModel)
+		finalizeCodexHeaders(ctx, request.Header, e.cfg, auth, upstreamModel, opts.Headers)
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)
@@ -622,7 +634,7 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 	prepareHeaders := func(request *http.Request) {
 		applyCodexHeaders(request, auth, apiKey, false, e.cfg, opts.Headers)
 		applyCodexRoutingHint(ctx, request.Header, auth, baseModel, upstreamBody, opts.Headers)
-		applyModelHeaderOverrides(request.Header, baseModel)
+		finalizeCodexHeaders(ctx, request.Header, e.cfg, auth, baseModel, opts.Headers)
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)

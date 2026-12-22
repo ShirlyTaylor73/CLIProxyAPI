@@ -13,6 +13,7 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexidentity"
 )
 
 type recordedRequest struct {
@@ -84,7 +85,7 @@ func noSleep(t *testing.T) *[]time.Duration {
 }
 
 func newRemote(transport http.RoundTripper) Remote {
-	return Remote{Client: &http.Client{Transport: transport}, Token: "test-token", AccountID: "acct-1"}
+	return Remote{Client: &http.Client{Transport: transport}, Token: "test-token", AccountID: "acct-1", Identity: codexidentity.Default(nil), ClientVersion: "0.177.4"}
 }
 
 func assertJSONEqual(t *testing.T, name, got, want string) {

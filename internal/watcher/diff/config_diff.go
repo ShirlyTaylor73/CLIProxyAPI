@@ -212,6 +212,9 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 	if oldCfg.Codex.DisableCodexCloaking != newCfg.Codex.DisableCodexCloaking {
 		changes = append(changes, fmt.Sprintf("codex.disable-codex-cloaking: %t -> %t", oldCfg.Codex.DisableCodexCloaking, newCfg.Codex.DisableCodexCloaking))
 	}
+	if oldCfg.Codex.IdentityMode != newCfg.Codex.IdentityMode {
+		changes = append(changes, fmt.Sprintf("codex.identity-mode: %q -> %q", oldCfg.Codex.IdentityMode, newCfg.Codex.IdentityMode))
+	}
 	if oldCfg.Codex.TLSProfile != newCfg.Codex.TLSProfile {
 		changes = append(changes, fmt.Sprintf("codex.tls-profile: %q -> %q", oldCfg.Codex.TLSProfile, newCfg.Codex.TLSProfile))
 	}

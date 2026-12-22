@@ -494,6 +494,12 @@ upstream:
     websocket-compression: true
     # Disable forcing the official Codex User-Agent and Originator headers on HTTP/SSE and WebSocket requests.
     disable-codex-cloaking: false
+    # User-Agent, Originator, and Version sent with ChatGPT accounts.
+    # "auto" (default) forwards official clients from 0.144.0 on, except codex-tui, and rewrites
+    # everything else to one consistent codex_cli_rs identity with the latest stable version.
+    # "enforce" always rewrites; "passthrough" never does. disable-codex-cloaking: true means passthrough.
+    # oauth.providers.codex.header-defaults.user-agent pins the User-Agent and derives the other two from it.
+    identity-mode: auto
     # TLS and HTTP wire format for chatgpt.com, auth.openai.com, and Codex Realtime.
     # "codex" (default) matches the official Linux client: HTTP/1.1 without ALPN.
     # "chrome" restores the older browser fingerprint and HTTP/2.
