@@ -248,7 +248,7 @@ func applyPayloadConfigWithTrackedPathsForExecutorAndAuthDocWithHooks(cfg *confi
 	var candidates []string
 	modelPath := buildPayloadPath(root, "model")
 	if cfg != nil {
-		rules = cfg.Payload
+		rules = activePayloadRules(cfg.Payload, auth)
 		hasPayloadRules = HasConfiguredPayloadRules(cfg)
 		if hasPayloadRules {
 			candidates = payloadModelCandidates(model, requestedModel, sourceModelIDs...)

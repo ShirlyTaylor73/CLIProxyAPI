@@ -83,6 +83,9 @@ func newPayloadFinalizer(cfg *config.Config, executor, model, protocol, root str
 	var source []byte
 	if HasConfiguredPayloadRules(cfg) {
 		source = append([]byte(nil), original...)
+		if isCodexTargetExecutor(executor) {
+			source = restoreDroppedServiceTier(source, root, req, opts)
+		}
 	}
 	var formatCallback func(string)
 	if opts.Metadata != nil {
@@ -124,6 +127,33 @@ func newPayloadFinalizer(cfg *config.Config, executor, model, protocol, root str
 	})
 	builtinFinalizerCodePtr.Store(payloadFinalizerKeyPtr(fn))
 	return fn
+}
+
+// restoreDroppedServiceTier marks the tier as chosen by the client when the Codex
+// translation removed a value the upstream does not accept. Otherwise a default
+// rule would upgrade a request that explicitly asked for another tier.
+func restoreDroppedServiceTier(source []byte, root string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) []byte {
+	path := buildPayloadPath(root, "service_tier")
+	if len(source) == 0 || ojson.GetBytesNoCopy(source, path).Exists() {
+		return source
+	}
+	client := opts.OriginalRequest
+	if len(client) == 0 {
+		client = req.Payload
+	}
+	for _, name := range []string{"service_tier", "serviceTier"} {
+		value := ojson.GetBytesNoCopy(client, name)
+		tier := strings.TrimSpace(value.String())
+		if value.Type != ojson.String || tier == "" || strings.EqualFold(tier, "auto") {
+			continue
+		}
+		doc := ojson.NewDoc(source)
+		if errSet := doc.Set(path, tier); errSet != nil {
+			return source
+		}
+		return doc.Bytes()
+	}
+	return source
 }
 
 type payloadFinalizerKey struct{}

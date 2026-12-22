@@ -1039,6 +1039,8 @@ type PayloadConfig struct {
 type PayloadFilterRule struct {
 	// Models lists model entries with name pattern and protocol constraint.
 	Models []PayloadModelRule `yaml:"models" json:"models"`
+	// ExpiresAt (RFC 3339) is when the rule stops matching. Empty means never; a malformed value disables the rule.
+	ExpiresAt string `yaml:"expires-at,omitempty" json:"expires-at,omitempty"`
 	// Params lists JSON paths (gjson/sjson syntax) to remove from the payload.
 	Params []string `yaml:"params" json:"params"`
 }
@@ -1047,6 +1049,8 @@ type PayloadFilterRule struct {
 type PayloadRule struct {
 	// Models lists model entries with name pattern and protocol constraint.
 	Models []PayloadModelRule `yaml:"models" json:"models"`
+	// ExpiresAt (RFC 3339) is when the rule stops matching. Empty means never; a malformed value disables the rule.
+	ExpiresAt string `yaml:"expires-at,omitempty" json:"expires-at,omitempty"`
 	// Params maps JSON paths (gjson/sjson syntax) to values written into the payload.
 	// For *-raw rules, values are treated as raw JSON fragments (strings are used as-is).
 	Params map[string]any `yaml:"params" json:"params"`
@@ -1062,6 +1066,9 @@ type PayloadModelRule struct {
 	Headers map[string]string `yaml:"headers" json:"headers"`
 	// FromProtocol restricts the rule to a specific source protocol (e.g., "gemini", "responses").
 	FromProtocol string `yaml:"from-protocol" json:"from-protocol"`
+	// PlanTypes restricts the rule to accounts on one of these ChatGPT plans (e.g., "team").
+	// Accounts without a known plan never match.
+	PlanTypes []string `yaml:"plan-types,omitempty" json:"plan-types,omitempty"`
 	// Match requires payload JSON paths to equal the configured values.
 	Match []map[string]any `yaml:"match" json:"match"`
 	// NotMatch requires payload JSON paths to not equal the configured values.

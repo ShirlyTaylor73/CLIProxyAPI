@@ -88,10 +88,11 @@ func (c *GoogleUltraThoughtReplayCache) Prepare(ctx context.Context, cfg *config
 	if cfg != nil {
 		protocol, from := sdktranslator.FormatInteractions.String(), opts.SourceFormat.String()
 		candidates := payloadModelCandidates(model, PayloadRequestedModel(opts, req.Model))
-		if payloadRulesMayWriteModel(cfg.Payload, protocol, from, opts.Headers, candidates, "", "model") {
+		rules := activePayloadRules(cfg.Payload, nil)
+		if payloadRulesMayWriteModel(rules, protocol, from, opts.Headers, candidates, "", "model") {
 			return nil
 		}
-		for _, rule := range cfg.Payload.Filter {
+		for _, rule := range rules.Filter {
 			for _, path := range rule.Params {
 				if !payloadRuleTargetsPath(strings.TrimSpace(path), "model") {
 					continue

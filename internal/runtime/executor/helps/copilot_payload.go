@@ -42,7 +42,7 @@ func CopilotPayloadMayWrite(cfg *config.Config, model, requested, from, to strin
 		}
 		return false
 	}
-	p := &cfg.Payload
+	p := activePayloadRules(cfg.Payload, nil)
 	for _, rules := range [][]config.PayloadRule{p.Default, p.DefaultRaw, p.Override, p.OverrideRaw} {
 		for _, rule := range rules {
 			if matches(rule.Models, maps.Keys(rule.Params), payloadRuleTargetsPath) {

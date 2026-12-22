@@ -13,6 +13,8 @@ type PayloadReplaceRule struct {
 	Models       []PayloadModelRule   `yaml:"models" json:"models"`
 	Target       PayloadReplaceTarget `yaml:"target" json:"target"`
 	Replacements []PayloadReplacement `yaml:"replacements" json:"replacements"`
+	// ExpiresAt (RFC 3339) is when the rule stops matching. Empty means never; a malformed value disables the rule.
+	ExpiresAt string `yaml:"expires-at,omitempty" json:"expires-at,omitempty"`
 }
 
 // PayloadReplaceTarget selects either JSON paths or one-based positions of a role

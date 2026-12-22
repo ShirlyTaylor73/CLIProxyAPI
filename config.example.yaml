@@ -361,6 +361,12 @@ requests:
   #           protocol: "meta"
   #       params:
   #         prompt_cache_retention: "24h" # opt into Meta's 24h prompt cache when the client omits prompt_cache_retention
+  #     - models:
+  #         - name: "gpt-5.5" # use only models whose upstream catalog lists the "priority" service tier; without a protocol the rule also covers /responses/compact
+  #           plan-types: ["team"] # only accounts on these ChatGPT plans, checked again on every retry; accounts without a known plan never match
+  #       expires-at: "2027-01-31T00:00:00+08:00" # optional, on every rule type: RFC 3339 time after which the rule stops matching; a malformed value disables the rule
+  #       params:
+  #         service_tier: priority # faster, but uses up the quota faster too; requests that ask for another tier are left alone
   #   default-raw: # Default raw rules set parameters using raw JSON when missing (must be valid JSON).
   #     - models:
   #         - name: "gemini-2.5-pro" # Supports wildcards (e.g., "gemini-*")

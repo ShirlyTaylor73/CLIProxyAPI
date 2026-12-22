@@ -2,6 +2,8 @@ package config
 
 import (
 	"bytes"
+	"strings"
+	"time"
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/regexp"
@@ -14,6 +16,7 @@ func (cfg *Config) SanitizePayloadRules() {
 	if cfg == nil {
 		return
 	}
+	cfg.warnInvalidPayloadExpiries()
 	cfg.Payload.DefaultRaw = sanitizePayloadRawRules(cfg.Payload.DefaultRaw, "default-raw")
 	cfg.Payload.OverrideRaw = sanitizePayloadRawRules(cfg.Payload.OverrideRaw, "override-raw")
 	if len(cfg.Payload.Replace) > 0 {
@@ -42,6 +45,46 @@ func (cfg *Config) SanitizePayloadRules() {
 			valid = append(valid, rule)
 		}
 		cfg.Payload.Replace = valid
+	}
+}
+
+// ParsePayloadRuleExpiry parses a payload rule's expires-at value.
+func ParsePayloadRuleExpiry(value string) (time.Time, error) {
+	return time.Parse(time.RFC3339, strings.TrimSpace(value))
+}
+
+// warnInvalidPayloadExpiries reports rules that a malformed expires-at disables.
+// They stay in the configuration so saving it does not discard the operator's rule.
+func (cfg *Config) warnInvalidPayloadExpiries() {
+	warn := func(section string, index int, expiresAt string) {
+		if expiresAt == "" {
+			return
+		}
+		if _, errParse := ParsePayloadRuleExpiry(expiresAt); errParse != nil {
+			log.WithFields(log.Fields{
+				"section":    section,
+				"rule_index": index + 1,
+			}).Warn("payload rule disabled: expires-at is not an RFC 3339 time")
+		}
+	}
+	for _, group := range []struct {
+		section string
+		rules   []PayloadRule
+	}{
+		{"default", cfg.Payload.Default},
+		{"default-raw", cfg.Payload.DefaultRaw},
+		{"override", cfg.Payload.Override},
+		{"override-raw", cfg.Payload.OverrideRaw},
+	} {
+		for i := range group.rules {
+			warn(group.section, i, group.rules[i].ExpiresAt)
+		}
+	}
+	for i := range cfg.Payload.Replace {
+		warn("replace", i, cfg.Payload.Replace[i].ExpiresAt)
+	}
+	for i := range cfg.Payload.Filter {
+		warn("filter", i, cfg.Payload.Filter[i].ExpiresAt)
 	}
 }
 
