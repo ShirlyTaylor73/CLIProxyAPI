@@ -110,10 +110,11 @@ func testCodexNativeStreamFidelity(t *testing.T, source sdktranslator.Format) {
 						if got := upstreamHeaders.Get(codexResponsesLiteHeader); got != wantLiteHeader {
 							t.Errorf("upstream Lite header = %q, want %q", got, wantLiteHeader)
 						}
-						alias := headerValueCaseInsensitive(upstreamHeaders, "session_id")
-						t.Logf("upstream session alias: %q", alias)
-						if (alias == "") != native {
-							t.Errorf("session alias = %q, native = %t", alias, native)
+						if alias := headerValueCaseInsensitive(upstreamHeaders, "session_id"); alias != "" {
+							t.Errorf("session alias = %q, want none", alias)
+						}
+						if got := upstreamHeaders.Get("Session-Id"); got != "session-1" {
+							t.Errorf("Session-Id = %q, want session-1", got)
 						}
 					}
 					t.Logf("downstream metadata: %q", metadataEvents)

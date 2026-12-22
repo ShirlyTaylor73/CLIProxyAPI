@@ -1371,11 +1371,13 @@ func TestApplyCodexWebsocketHeadersCanonicalizesLegacyUnderscoreSessionHeader(t 
 
 	headers := applyCodexWebsocketHeaders(ctx, http.Header{}, auth, "", nil, false)
 
-	if got := headers["session_id"]; len(got) != 1 || got[0] != "legacy-underscore-session" {
-		t.Fatalf("session_id = %#v, want [legacy-underscore-session]", got)
+	if got := headers.Get("Session-Id"); got != "legacy-underscore-session" {
+		t.Fatalf("Session-Id = %q, want legacy-underscore-session", got)
 	}
-	if got := headers.Get("Session-Id"); got != "" {
-		t.Fatalf("Session-Id = %s, want empty", got)
+	for _, key := range []string{"session_id", "conversation_id"} {
+		if got := headerValueCaseInsensitive(headers, key); got != "" {
+			t.Fatalf("%s = %q, want empty", key, got)
+		}
 	}
 }
 
@@ -1880,8 +1882,8 @@ func TestApplyModelHeaderOverridesFromModelConfig(t *testing.T) {
 	if got := req.Header.Get("User-Agent"); got != wantUA {
 		t.Fatalf("User-Agent = %q, want %q", got, wantUA)
 	}
-	if got := codexSessionHeaderValue(req.Header); got == "" {
-		t.Fatal("expected Session_id to be set for Mac OS User-Agent override")
+	if got := codexSessionHeaderValue(req.Header); got != "" {
+		t.Fatalf("session = %q, want none invented for a Mac OS User-Agent", got)
 	}
 
 	applyModelHeaderOverrides(req.Header, "gpt-5.4")

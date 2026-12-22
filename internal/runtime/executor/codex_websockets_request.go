@@ -9,7 +9,6 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
@@ -96,7 +95,7 @@ func applyCodexWebsocketHeaders(ctx context.Context, headers http.Header, auth *
 
 	if codexUseSIWCForRequest(ctx, auth, clientHeaders...) {
 		deleteHeaderCaseInsensitive(headers, "conversation_id")
-		ensureCodexWebsocketSessionHeader(headers, ginHeaders, "")
+		ensureCodexWebsocketSessionHeader(headers, ginHeaders)
 		if sessionID := codexSessionHeaderValue(headers); sessionID != "" {
 			headers.Set("X-Client-Request-Id", sessionID)
 		} else {
@@ -156,14 +155,18 @@ func applyCodexWebsocketHeaders(ctx context.Context, headers http.Header, auth *
 		betaHeader = codexResponsesWebsocketBetaHeaderValue
 	}
 	headers.Set("OpenAI-Beta", betaHeader)
-	sessionFallback := ""
-	if strings.Contains(headers.Get("User-Agent"), "Mac OS") {
-		sessionFallback = uuid.NewString()
+	// The official client names its session only in Session-Id.
+	sessionID := codexSessionHeaderValue(headers)
+	if sessionID == "" {
+		sessionID = codexSessionHeaderValue(ginHeaders)
 	}
-	ensureCodexWebsocketSessionHeader(headers, ginHeaders, sessionFallback)
+	deleteHeaderCaseInsensitive(headers, "session_id")
+	deleteHeaderCaseInsensitive(headers, "conversation_id")
+	if sessionID != "" {
+		headers.Set("Session-Id", sessionID)
+	}
 	if nativeRequest && isCodexCloakingDisabled(cfg, auth) {
-		deleteHeaderCaseInsensitive(headers, "session_id")
-		deleteHeaderCaseInsensitive(headers, "conversation_id")
+		deleteHeaderCaseInsensitive(headers, "Session-Id")
 		for key, values := range ginHeaders {
 			switch strings.ToLower(key) {
 			case "session-id", "session_id", "conversation_id", "x-codex-routing-hint":
@@ -198,16 +201,13 @@ func applyCodexWebsocketHeaders(ctx context.Context, headers http.Header, auth *
 	return headers
 }
 
-func ensureCodexWebsocketSessionHeader(target http.Header, source http.Header, fallbackValue string) {
+func ensureCodexWebsocketSessionHeader(target http.Header, source http.Header) {
 	if target == nil {
 		return
 	}
 	sessionID := codexSessionHeaderValue(target)
 	if sessionID == "" {
 		sessionID = codexSessionHeaderValue(source)
-	}
-	if sessionID == "" {
-		sessionID = strings.TrimSpace(fallbackValue)
 	}
 	if sessionID != "" {
 		setHeaderCasePreserved(target, "session_id", sessionID)

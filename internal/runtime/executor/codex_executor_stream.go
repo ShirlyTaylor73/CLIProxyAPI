@@ -167,7 +167,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	prepareHeaders := func(request *http.Request) {
 		applyCodexHeaders(request, auth, apiKey, true, e.cfg, opts.Headers)
 		applyCodexRoutingHint(ctx, request.Header, auth, upstreamModel, upstreamBody, opts.Headers)
-		finalizeCodexHeaders(ctx, request.Header, e.cfg, auth, upstreamModel, opts.Headers)
+		finalizeCodexHeaders(ctx, request.Header, e.cfg, auth, upstreamModel, opts.Headers, false)
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)

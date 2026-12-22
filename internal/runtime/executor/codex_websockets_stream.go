@@ -1098,6 +1098,7 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	if err = persistent.Apply(ctx, doc, req, opts, false); err != nil {
 		return nil, err
 	}
+	newCodexRequestRewrite(ctx, e.cfg, auth, opts.Headers, true).Body(doc)
 	helps.FinalizePayloadDoc(ctx, doc)
 	body := doc.Bytes()
 	if errMarker := helps.ValidateCodexSessionInstructionMarker(body, from); errMarker != nil {
@@ -1109,7 +1110,7 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	upstreamModel := strings.TrimSpace(doc.Get("model").String())
 	wsHeaders = applyCodexWebsocketHeaders(ctx, wsHeaders, auth, apiKey, e.cfg, preserveNativeOutput, opts.Headers)
 	applyCodexRoutingHint(ctx, wsHeaders, auth, upstreamModel, body, opts.Headers)
-	finalizeCodexHeaders(ctx, wsHeaders, e.cfg, auth, upstreamModel, opts.Headers)
+	finalizeCodexHeaders(ctx, wsHeaders, e.cfg, auth, upstreamModel, opts.Headers, true)
 	if errValidate := helps.ValidateCodexHostedImageGenerationDoc(ojson.NewDoc(body), wsHeaders, e.cfg, !useSIWC && !codexAuthUsesAPIKey(auth)); errValidate != nil {
 		return nil, errValidate
 	}

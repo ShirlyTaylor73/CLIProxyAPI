@@ -186,6 +186,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	if err = persistent.Apply(ctx, doc, req, opts, false); err != nil {
 		return resp, err
 	}
+	newCodexRequestRewrite(ctx, e.cfg, auth, opts.Headers, true).Body(doc)
 	helps.FinalizePayloadDoc(ctx, doc)
 	body := doc.Bytes()
 	if errMarker := helps.ValidateCodexSessionInstructionMarker(body, from); errMarker != nil {
@@ -201,7 +202,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	reporter.SetCodexWebsocketMetadata(body)
 	wsHeaders = applyCodexWebsocketHeaders(ctx, wsHeaders, auth, apiKey, e.cfg, nativeRequest, opts.Headers)
 	applyCodexRoutingHint(ctx, wsHeaders, auth, upstreamModel, body, opts.Headers)
-	finalizeCodexHeaders(ctx, wsHeaders, e.cfg, auth, upstreamModel, opts.Headers)
+	finalizeCodexHeaders(ctx, wsHeaders, e.cfg, auth, upstreamModel, opts.Headers, true)
 	if errValidate := helps.ValidateCodexHostedImageGenerationDoc(ojson.NewDoc(body), wsHeaders, e.cfg, !useSIWC && !codexAuthUsesAPIKey(auth)); errValidate != nil {
 		return resp, errValidate
 	}

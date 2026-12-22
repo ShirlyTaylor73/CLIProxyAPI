@@ -137,6 +137,15 @@ func (i Identity) Apply(headers http.Header, endpoint Endpoint) {
 	}
 }
 
+// IsCLI reports whether the identity is the command-line client.
+func (i Identity) IsCLI() bool { return i.Originator == defaultOriginator }
+
+// IsLinux reports whether the identity claims to run on Linux.
+func (i Identity) IsLinux() bool {
+	_, platform, _ := strings.Cut(i.UserAgent, " (")
+	return platform != "" && !strings.HasPrefix(platform, "Mac OS") && !strings.HasPrefix(platform, "Windows")
+}
+
 func lockedUserAgent(cfg *config.Config) string {
 	if cfg == nil {
 		return ""

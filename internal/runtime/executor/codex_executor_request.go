@@ -299,6 +299,7 @@ func (e *CodexExecutor) cacheHelperDocWithInputItems(ctx context.Context, from s
 	} else {
 		helps.SanitizeCodexInputItemIDsDoc(doc)
 	}
+	newCodexRequestRewrite(ctx, e.cfg, auth, headers, false).Body(doc)
 	helps.FinalizePayloadDoc(ctx, doc)
 	var rawJSON []byte
 	if doc != nil {
@@ -488,9 +489,6 @@ func applyModelHeaderOverrides(headers http.Header, modelName string) {
 	}
 	for key, value := range overrides {
 		headers.Set(key, value)
-	}
-	if strings.Contains(headers.Get("User-Agent"), "Mac OS") && codexSessionHeaderValue(headers) == "" {
-		headers.Set("Session_id", uuid.NewString())
 	}
 }
 
@@ -830,15 +828,26 @@ func codexClientHeaders(ctx context.Context, clientHeaders http.Header) http.Hea
 	return nil
 }
 
-// finalizeCodexHeaders is the last step that changes identity headers. Remote model
-// catalogs can deliver header overrides at any time, so it must run after them.
-func finalizeCodexHeaders(ctx context.Context, headers http.Header, cfg *config.Config, auth *cliproxyauth.Auth, modelName string, clientHeaders http.Header) {
-	applyModelHeaderOverrides(headers, modelName)
+// newCodexRequestRewrite returns nil for requests that do not use a ChatGPT account.
+func newCodexRequestRewrite(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, clientHeaders http.Header, websocket bool) *helps.CodexRequestRewrite {
 	clientHeaders = codexClientHeaders(ctx, clientHeaders)
-	if headers == nil || codexAuthUsesAPIKey(auth) || codexUseSIWCForRequest(ctx, auth, clientHeaders) {
+	if codexAuthUsesAPIKey(auth) || codexUseSIWCForRequest(ctx, auth, clientHeaders) {
+		return nil
+	}
+	return helps.NewCodexRequestRewrite(ctx, cfg, auth, clientHeaders, websocket)
+}
+
+// finalizeCodexHeaders is the last step that changes identity and metadata headers.
+// Remote model catalogs can deliver header overrides at any time, so it must run
+// after them.
+func finalizeCodexHeaders(ctx context.Context, headers http.Header, cfg *config.Config, auth *cliproxyauth.Auth, modelName string, clientHeaders http.Header, websocket bool) {
+	applyModelHeaderOverrides(headers, modelName)
+	rewrite := newCodexRequestRewrite(ctx, cfg, auth, clientHeaders, websocket)
+	if headers == nil || rewrite == nil {
 		return
 	}
-	applyCodexCloakingHeaders(headers, cfg, auth, clientHeaders)
+	applyCodexCloakingHeaders(headers, cfg, auth, codexClientHeaders(ctx, clientHeaders))
+	rewrite.Headers(headers, modelName)
 	// The official client sends no Connection header and only these encodings.
 	headers.Del("Connection")
 	if headers.Get("Accept-Encoding") != "" {

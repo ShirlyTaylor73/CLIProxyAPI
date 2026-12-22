@@ -1,0 +1,144 @@
+package helps
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
+
+	"github.com/MoeForge/moego/ojson"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexidentity"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+)
+
+const (
+	codexTurnMetadataKey    = "x-codex-turn-metadata"
+	codexWebsocketTimingKey = "x-codex-ws-stream-request-start-ms"
+	codexClientMetadataPath = "client_metadata"
+)
+
+// CodexRequestRewrite adapts the metadata a client supplied to one upstream attempt.
+// It always starts from the client's values, so a retry on another account builds a
+// new one. A nil rewrite changes nothing.
+type CodexRequestRewrite struct {
+	// identity is the zero value when the client's identity is kept.
+	identity  codexidentity.Identity
+	websocket bool
+}
+
+// NewCodexRequestRewrite prepares a rewrite for a ChatGPT account request.
+func NewCodexRequestRewrite(_ context.Context, cfg *config.Config, auth *cliproxyauth.Auth, clientHeaders http.Header, websocket bool) *CodexRequestRewrite {
+	rewrite := &CodexRequestRewrite{websocket: websocket}
+	if identity, ok := ResolveCodexIdentity(cfg, auth, clientHeaders); ok && identity.Rewritten {
+		rewrite.identity = identity
+	}
+	return rewrite
+}
+
+// Body rewrites the request body. It must run before user payload rules.
+func (r *CodexRequestRewrite) Body(doc *ojson.Doc) {
+	if r == nil || doc == nil || !doc.Get(codexClientMetadataPath).IsObject() {
+		return
+	}
+	if !r.websocket {
+		_ = doc.Delete(codexClientMetadataPath + "." + codexWebsocketTimingKey)
+	}
+	if r.identity.Originator != "" && doc.Get(codexClientMetadataPath+".originator").Exists() {
+		SetStringIfDifferentDoc(doc, codexClientMetadataPath+".originator", r.identity.Originator)
+	}
+	path := codexClientMetadataPath + "." + codexTurnMetadataKey
+	if metadata := doc.Get(path); metadata.Exists() {
+		raw := metadata.Raw
+		if metadata.Type == ojson.String {
+			raw = metadata.String()
+		}
+		if rewritten, ok := r.turnMetadata(raw, doc.Get("model").String()); ok {
+			_ = doc.Set(path, rewritten)
+		} else {
+			_ = doc.Delete(path)
+		}
+	}
+}
+
+// Headers rewrites the request headers. model is the final upstream model.
+func (r *CodexRequestRewrite) Headers(headers http.Header, model string) {
+	if r == nil || headers == nil {
+		return
+	}
+	if !r.websocket {
+		headers.Del(codexWebsocketTimingKey)
+	}
+	if raw := headers.Get(codexTurnMetadataKey); raw != "" {
+		if rewritten, ok := r.turnMetadata(raw, model); ok {
+			headers.Set(codexTurnMetadataKey, rewritten)
+		} else {
+			headers.Del(codexTurnMetadataKey)
+		}
+	}
+}
+
+// turnMetadata returns raw adapted to this attempt as ASCII-only JSON. It edits the
+// raw text, so unknown fields and large integers keep their exact form. ok is false
+// when raw is not a JSON object.
+func (r *CodexRequestRewrite) turnMetadata(raw, model string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if !ojson.Valid(raw) || !ojson.Parse(raw).IsObject() {
+		return "", false
+	}
+	doc := ojson.NewDocString(raw)
+	if model = strings.TrimSpace(model); model != "" && doc.Get("model").Exists() {
+		SetStringIfDifferentDoc(doc, "model", model)
+	}
+	if r.identity.Originator != "" && doc.Get("originator").Exists() {
+		SetStringIfDifferentDoc(doc, "originator", r.identity.Originator)
+	}
+	if r.identity.IsCLI() {
+		// Desktop clients name their type; the CLI does not.
+		_ = doc.Delete("client_type")
+	}
+	if r.identity.IsLinux() {
+		// The platform sandbox has a different name on each system.
+		if sandbox := doc.Get("sandbox").String(); sandbox == "seatbelt" || strings.HasPrefix(sandbox, "windows_") {
+			SetStringIfDifferentDoc(doc, "sandbox", "seccomp")
+		}
+	}
+	return asciiJSON(doc.String()), true
+}
+
+// asciiJSON escapes non-ASCII characters, which are only valid inside JSON strings.
+func asciiJSON(raw string) string {
+	ascii := true
+	for index := 0; index < len(raw); index++ {
+		if raw[index] >= utf8.RuneSelf {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		return raw
+	}
+	var out strings.Builder
+	out.Grow(len(raw) + 16)
+	escape := func(unit rune) {
+		digits := strconv.FormatUint(uint64(unit), 16)
+		out.WriteString(`\u`)
+		out.WriteString("0000"[len(digits):])
+		out.WriteString(digits)
+	}
+	for _, char := range raw {
+		switch {
+		case char < utf8.RuneSelf:
+			out.WriteByte(byte(char))
+		case char <= 0xFFFF:
+			escape(char)
+		default:
+			high, low := utf16.EncodeRune(char)
+			escape(high)
+			escape(low)
+		}
+	}
+	return out.String()
+}
