@@ -41,6 +41,11 @@ func cloneHeaders(headers map[string][]string) map[string][]string {
 		}
 		copied := make([]string, len(values))
 		copy(copied, values)
+		if strings.EqualFold(strings.TrimSpace(key), turnStateKey) {
+			for index := range copied {
+				copied[index] = redactedLogValue
+			}
+		}
 		out[key] = copied
 	}
 	if len(out) == 0 {
@@ -227,23 +232,24 @@ func (w *homeStreamingLogWriter) Close() error {
 	apiErrors, diagnostics := splitResponseDiagnostics(w.apiResponseErrors)
 
 	var buf bytes.Buffer
+	out := newTurnStateRedactor(&buf)
 	upstreamTransport := inferUpstreamTransport(w.apiRequest, nil, w.apiResponse, nil, w.apiWebsocketTime, nil, nil)
-	if errWrite := writeRequestInfoWithBody(&buf, w.url, w.method, w.requestHeaders, w.requestBody, "", w.timestamp, "http", upstreamTransport, true); errWrite != nil {
+	if errWrite := writeRequestInfoWithBody(out, w.url, w.method, w.requestHeaders, w.requestBody, "", w.timestamp, "http", upstreamTransport, true); errWrite != nil {
 		return errWrite
 	}
-	if errWrite := writeAPISection(&buf, "=== API WEBSOCKET TIMELINE ===\n", "=== API WEBSOCKET TIMELINE", w.apiWebsocketTime, time.Time{}); errWrite != nil {
+	if errWrite := writeAPISection(out, "=== API WEBSOCKET TIMELINE ===\n", "=== API WEBSOCKET TIMELINE", w.apiWebsocketTime, time.Time{}); errWrite != nil {
 		return errWrite
 	}
-	if errWrite := writeAPISection(&buf, "=== API REQUEST ===\n", "=== API REQUEST", w.apiRequest, time.Time{}); errWrite != nil {
+	if errWrite := writeAPISection(out, "=== API REQUEST ===\n", "=== API REQUEST", w.apiRequest, time.Time{}); errWrite != nil {
 		return errWrite
 	}
-	if errWrite := writeAPIErrorResponses(&buf, apiErrors); errWrite != nil {
+	if errWrite := writeAPIErrorResponses(out, apiErrors); errWrite != nil {
 		return errWrite
 	}
-	if errWrite := writeAPISection(&buf, "=== API RESPONSE ===\n", "=== API RESPONSE", w.apiResponse, w.apiResponseTS); errWrite != nil {
+	if errWrite := writeAPISection(out, "=== API RESPONSE ===\n", "=== API RESPONSE", w.apiResponse, w.apiResponseTS); errWrite != nil {
 		return errWrite
 	}
-	if errWrite := writeResponseSection(&buf, w.responseStatus, w.statusWritten, w.responseHeaders, bytes.NewReader(responsePayload), nil, false, diagnostics); errWrite != nil {
+	if errWrite := writeResponseSection(out, w.responseStatus, w.statusWritten, w.responseHeaders, bytes.NewReader(responsePayload), nil, false, diagnostics); errWrite != nil {
 		return errWrite
 	}
 

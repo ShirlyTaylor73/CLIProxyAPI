@@ -105,7 +105,7 @@ func (l *FileRequestLogger) LogRequestInput(input NonStreamingLogInput) error {
 		}
 
 		var buf bytes.Buffer
-		writeErr := l.writeNonStreamingLogInput(&buf, input, "", responseToWrite, decompressErr)
+		writeErr := l.writeNonStreamingLogInput(newTurnStateRedactor(&buf), input, "", responseToWrite, decompressErr)
 		if writeErr != nil {
 			return fmt.Errorf("failed to build request log content: %w", writeErr)
 		}
@@ -150,7 +150,7 @@ func (l *FileRequestLogger) LogRequestInput(input NonStreamingLogInput) error {
 		return fmt.Errorf("failed to create log file: %w", errOpen)
 	}
 
-	writeErr := l.writeNonStreamingLogInput(logFile, input, requestBodyPath, responseToWrite, decompressErr)
+	writeErr := l.writeNonStreamingLogInput(newTurnStateRedactor(logFile), input, requestBodyPath, responseToWrite, decompressErr)
 	if errClose := logFile.Close(); errClose != nil {
 		log.WithError(errClose).Warn("failed to close request log file")
 		if writeErr == nil {

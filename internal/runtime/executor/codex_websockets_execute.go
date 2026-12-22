@@ -186,7 +186,9 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 	if err = persistent.Apply(ctx, doc, req, opts, false); err != nil {
 		return resp, err
 	}
-	newCodexRequestRewrite(ctx, e.cfg, auth, opts.Headers, true).Body(doc)
+	rewrite := newCodexRequestRewrite(ctx, e.cfg, auth, opts.Headers, true)
+	sess.setRequestRewrite(rewrite)
+	rewrite.Body(doc, "")
 	helps.FinalizePayloadDoc(ctx, doc)
 	body := doc.Bytes()
 	if errMarker := helps.ValidateCodexSessionInstructionMarker(body, from); errMarker != nil {
@@ -417,6 +419,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 			continue
 		}
 		observeCodexTokenEvent(reporter, payload)
+		helps.RecordCodexTurnStateEvent(ctx, e.cfg, auth, payload)
 		helps.AppendCodexAPIWebsocketResponse(ctx, e.cfg, payload)
 		helps.EmitWebSocketResponseEvent(ctx, opts, auth, e.Identifier(), req.Model, payload)
 		payload = helps.RestoreCodexMultiAgentV2Response(payload, restoreMultiAgentV2)

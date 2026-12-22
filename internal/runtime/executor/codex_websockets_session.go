@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
@@ -54,6 +55,8 @@ type codexWebsocketSession struct {
 	sessionInstructions helps.CodexInstructionChain
 	sessionID           string
 	ephemeral           bool
+	// requestRewrite is the rewrite of the latest request, reused by control frames.
+	requestRewrite atomic.Pointer[helps.CodexRequestRewrite]
 
 	reqMu sync.Mutex
 
@@ -836,6 +839,12 @@ func (e *CodexWebsocketsExecutor) UpstreamDisconnectChan(sessionID string) <-cha
 		return nil
 	}
 	return sess.upstreamDisconnectCh
+}
+
+func (sess *codexWebsocketSession) setRequestRewrite(rewrite *helps.CodexRequestRewrite) {
+	if sess != nil {
+		sess.requestRewrite.Store(rewrite)
+	}
 }
 
 func (e *CodexWebsocketsExecutor) ensureUpstreamConn(ctx context.Context, auth *cliproxyauth.Auth, sess *codexWebsocketSession, authID string, wsURL string, headers http.Header) (*websocket.Conn, *websocketConnectionCloser, *http.Response, error) {

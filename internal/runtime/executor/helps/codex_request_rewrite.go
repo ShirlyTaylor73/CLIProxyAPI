@@ -27,24 +27,34 @@ type CodexRequestRewrite struct {
 	// identity is the zero value when the client's identity is kept.
 	identity  codexidentity.Identity
 	websocket bool
+	authID    string
+	apiKey    string
 }
 
 // NewCodexRequestRewrite prepares a rewrite for a ChatGPT account request.
-func NewCodexRequestRewrite(_ context.Context, cfg *config.Config, auth *cliproxyauth.Auth, clientHeaders http.Header, websocket bool) *CodexRequestRewrite {
-	rewrite := &CodexRequestRewrite{websocket: websocket}
+func NewCodexRequestRewrite(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, clientHeaders http.Header, websocket bool) *CodexRequestRewrite {
+	rewrite := &CodexRequestRewrite{websocket: websocket, apiKey: APIKeyFromContext(ctx)}
+	if auth != nil {
+		rewrite.authID = auth.ID
+	}
 	if identity, ok := ResolveCodexIdentity(cfg, auth, clientHeaders); ok && identity.Rewritten {
 		rewrite.identity = identity
 	}
 	return rewrite
 }
 
-// Body rewrites the request body. It must run before user payload rules.
-func (r *CodexRequestRewrite) Body(doc *ojson.Doc) {
+// Body rewrites a request body or WebSocket control frame. It must run before user
+// payload rules. model is the upstream model for frames that do not name one.
+func (r *CodexRequestRewrite) Body(doc *ojson.Doc, model string) {
 	if r == nil || doc == nil || !doc.Get(codexClientMetadataPath).IsObject() {
 		return
 	}
 	if !r.websocket {
 		_ = doc.Delete(codexClientMetadataPath + "." + codexWebsocketTimingKey)
+	}
+	statePath := codexClientMetadataPath + "." + codexTurnStateKey
+	if state := doc.Get(statePath); state.Exists() && !codexTurnStates.owned(r.apiKey, r.authID, state.String()) {
+		_ = doc.Delete(statePath)
 	}
 	if r.identity.Originator != "" && doc.Get(codexClientMetadataPath+".originator").Exists() {
 		SetStringIfDifferentDoc(doc, codexClientMetadataPath+".originator", r.identity.Originator)
@@ -55,7 +65,10 @@ func (r *CodexRequestRewrite) Body(doc *ojson.Doc) {
 		if metadata.Type == ojson.String {
 			raw = metadata.String()
 		}
-		if rewritten, ok := r.turnMetadata(raw, doc.Get("model").String()); ok {
+		if bodyModel := doc.Get("model").String(); bodyModel != "" {
+			model = bodyModel
+		}
+		if rewritten, ok := r.turnMetadata(raw, model); ok {
 			_ = doc.Set(path, rewritten)
 		} else {
 			_ = doc.Delete(path)
@@ -70,6 +83,10 @@ func (r *CodexRequestRewrite) Headers(headers http.Header, model string) {
 	}
 	if !r.websocket {
 		headers.Del(codexWebsocketTimingKey)
+	}
+	// An unknown state may belong to another account. Upstream then issues a new one.
+	if !codexTurnStates.owned(r.apiKey, r.authID, headers.Get(codexTurnStateKey)) {
+		headers.Del(codexTurnStateKey)
 	}
 	if raw := headers.Get(codexTurnMetadataKey); raw != "" {
 		if rewritten, ok := r.turnMetadata(raw, model); ok {

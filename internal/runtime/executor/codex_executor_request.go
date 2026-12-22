@@ -299,7 +299,7 @@ func (e *CodexExecutor) cacheHelperDocWithInputItems(ctx context.Context, from s
 	} else {
 		helps.SanitizeCodexInputItemIDsDoc(doc)
 	}
-	newCodexRequestRewrite(ctx, e.cfg, auth, headers, false).Body(doc)
+	newCodexRequestRewrite(ctx, e.cfg, auth, headers, false).Body(doc, "")
 	helps.FinalizePayloadDoc(ctx, doc)
 	var rawJSON []byte
 	if doc != nil {

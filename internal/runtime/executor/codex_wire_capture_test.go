@@ -39,6 +39,8 @@ type codexWireServer struct {
 	requests chan codexWireRequest
 	// responseHeader is added to every HTTP response and WebSocket handshake.
 	responseHeader http.Header
+	// event is sent before the completed event, except for compact requests.
+	event string
 }
 
 func newCodexWireServer(t *testing.T) *codexWireServer {
@@ -60,6 +62,11 @@ func newCodexWireServer(t *testing.T) *codexWireServer {
 					return
 				}
 				server.requests <- codexWireRequest{Header: r.Header.Clone(), Body: body}
+				if server.event != "" {
+					if errWrite := conn.WriteMessage(websocket.TextMessage, []byte(server.event)); errWrite != nil {
+						return
+					}
+				}
 				if errWrite := conn.WriteMessage(websocket.TextMessage, []byte(completed)); errWrite != nil {
 					return
 				}
@@ -76,6 +83,9 @@ func newCodexWireServer(t *testing.T) *codexWireServer {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
+		if server.event != "" {
+			_, _ = io.WriteString(w, "data: "+server.event+"\n\n")
+		}
 		_, _ = io.WriteString(w, "data: "+completed+"\n\n")
 	}))
 	t.Cleanup(server.Close)

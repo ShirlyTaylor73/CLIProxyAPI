@@ -303,7 +303,8 @@ func (w *FileStreamingLogWriter) asyncWriter() {
 	w.responseBodyFile = nil
 }
 
-func (w *FileStreamingLogWriter) writeFinalLog(logFile *os.File) error {
+func (w *FileStreamingLogWriter) writeFinalLog(file *os.File) error {
+	logFile := newTurnStateRedactor(file)
 	apiErrors, diagnostics := splitResponseDiagnostics(w.apiResponseErrors)
 	if errWrite := writeRequestInfoWithBody(logFile, w.url, w.method, w.requestHeaders, nil, w.requestBodyPath, w.timestamp, "http", inferUpstreamTransport(w.apiRequest, w.apiRequestSource, w.apiResponse, w.apiResponseSource, w.apiWebsocketTimeline, nil, nil), true); errWrite != nil {
 		return errWrite

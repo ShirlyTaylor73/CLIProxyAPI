@@ -218,7 +218,8 @@ func (e *CodexAutoExecutor) InterruptExecutionSession(ctx context.Context, sessi
 
 // InterruptExecutionSession writes the original interrupt payload to the session
 // socket captured for this execution. Payload rules and response.create defaults
-// must not rewrite response_id, mode, or extension fields.
+// must not rewrite response_id, mode, or extension fields. Only client metadata is
+// adapted to the account, as in the request it interrupts.
 func (e *CodexWebsocketsExecutor) InterruptExecutionSession(ctx context.Context, sessionID string, payload []byte) error {
 	if e == nil {
 		return cliproxyexecutor.ErrNoActiveUpstreamWebsocket
@@ -301,6 +302,7 @@ func (e *CodexWebsocketsExecutor) InterruptExecutionSession(ctx context.Context,
 	if ojson.GetBytesNoCopy(payload, "client_metadata").Exists() {
 		doc := ojson.NewDoc(payload)
 		helps.StripCodexSessionInstructionMarker(doc, sdktranslator.FormatOpenAIResponse)
+		sess.requestRewrite.Load().Body(doc, "")
 		payload = doc.Bytes()
 		if errMarker := helps.ValidateCodexSessionInstructionMarker(payload, sdktranslator.FormatOpenAIResponse); errMarker != nil {
 			return errMarker

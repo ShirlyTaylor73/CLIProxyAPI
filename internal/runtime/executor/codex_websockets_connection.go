@@ -46,6 +46,9 @@ func (e *CodexWebsocketsExecutor) dialCodexWebsocket(ctx context.Context, auth *
 	if err != nil {
 		cliproxyexecutor.MarkUpstreamAttempt(ctx)
 	}
+	if resp != nil {
+		helps.RecordCodexTurnState(ctx, e.cfg, auth, resp.Header)
+	}
 	closer := newWebsocketConnectionCloser(conn)
 	if conn != nil {
 		enabled := e.cfg == nil || e.cfg.Codex.WebsocketCompressionEnabled()
