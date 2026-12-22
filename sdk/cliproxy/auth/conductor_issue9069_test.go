@@ -239,8 +239,8 @@ func TestIssue9069_MarkResultFlowMixedOverloadAndQuota(t *testing.T) {
 		}
 	}
 	retryAfterSec, errAtoi := strconv.Atoi(SafeResponseHeaders(errExec).Get("Retry-After"))
-	if errAtoi != nil || retryAfterSec < 320 || retryAfterSec > 326 {
-		t.Fatalf("MarkResult flow Retry-After = %q, want ~325s", SafeResponseHeaders(errExec).Get("Retry-After"))
+	if errAtoi != nil || retryAfterSec < 336 || retryAfterSec > 358 {
+		t.Fatalf("MarkResult flow Retry-After = %q, want 325s plus 5-10%% of jitter", SafeResponseHeaders(errExec).Get("Retry-After"))
 	}
 }
 

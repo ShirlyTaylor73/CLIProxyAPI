@@ -295,6 +295,8 @@ routing:
 
     # Cooldown duration in seconds for transient upstream errors (408/500/502/503/504/520-526).
     # Set to 0 to keep the legacy 60-second cooldown; set to -1 to disable transient error cooldowns.
+    # For Codex, a positive value is also the minimum when the upstream suggests a shorter wait, and
+    # 5-10% of random time is added so accounts that failed together do not come back together.
     transient-error-cooldown-seconds: 0
 
     # HTTP status code returned to clients when all eligible credentials for a model are cooling down.

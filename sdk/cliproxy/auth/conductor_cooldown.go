@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -204,6 +205,23 @@ func transientRetryDeadline(now time.Time, retryAfter *time.Duration, disableCoo
 		return now.Add(transientErrorCooldown)
 	}
 	return now.Add(time.Duration(seconds) * time.Second)
+}
+
+// codexTransientDeadline adjusts a transient Codex cooldown that ends at deadline. The
+// configured cooldown is a floor for the upstream hint, and 5-10% of jitter keeps
+// accounts that failed together from returning together. A zero deadline, which means
+// no cooldown, is kept. Quota resets must not come through here.
+func codexTransientDeadline(provider string, now, deadline time.Time, seconds int) time.Time {
+	if deadline.IsZero() || !strings.EqualFold(strings.TrimSpace(provider), "codex") {
+		return deadline
+	}
+	return now.Add(codexTransientCooldown(deadline.Sub(now), time.Duration(seconds)*time.Second, rand.Float64()))
+}
+
+// codexTransientCooldown extends the longer of cooldown and floor by 5-10%. random is in [0, 1).
+func codexTransientCooldown(cooldown, floor time.Duration, random float64) time.Duration {
+	cooldown = max(cooldown, floor)
+	return cooldown + time.Duration(float64(cooldown)*(0.05+0.05*random))
 }
 
 // SetConfig updates the runtime config snapshot used by request-time helpers.
@@ -3096,7 +3114,7 @@ func applyCredentialResult(ctx context.Context, auth *Auth, result Result, model
 					// is written and the quota exponential backoff never moves;
 					// a still-live genuine quota deadline is left untouched and
 					// keeps blocking through the generic retry branches below.
-					next := transientRateLimitRetryAfterWithPolicy(now, result.RetryAfter, disableCooling, policy.TransientErrorCooldownSeconds)
+					next := codexTransientDeadline(auth.Provider, now, transientRateLimitRetryAfterWithPolicy(now, result.RetryAfter, disableCooling, policy.TransientErrorCooldownSeconds), policy.TransientErrorCooldownSeconds)
 					ownModelNonQuotaDeadline = next
 					if isForceResult {
 						ownModelForceDeadline = next
@@ -3301,7 +3319,7 @@ func applyCredentialResult(ctx context.Context, auth *Auth, result Result, model
 						if isTransientCooldownStatus(statusCode) {
 							retryAfter = result.RetryAfter
 						}
-						state.NextRetryAfter = transientRetryDeadline(now, retryAfter, disableCooling, policy.TransientErrorCooldownSeconds)
+						state.NextRetryAfter = codexTransientDeadline(auth.Provider, now, transientRetryDeadline(now, retryAfter, disableCooling, policy.TransientErrorCooldownSeconds), policy.TransientErrorCooldownSeconds)
 						state.Unavailable = !state.NextRetryAfter.IsZero()
 					}
 					if !isQuotaCooldownResultError(result.Error) {
@@ -6308,7 +6326,7 @@ func applyAuthFailureWithPolicy(auth *Auth, resultErr *Error, retryAfter *time.D
 	} else if isTransientRateLimitResultError(resultErr) && statusCode == http.StatusTooManyRequests {
 		// Without a model key the transient capacity rejection degrades to an
 		// auth-level transient cooldown (issue 7017), never quota exhaustion.
-		next := transientRateLimitRetryAfterWithPolicy(now, retryAfter, disableCooling, seconds)
+		next := codexTransientDeadline(auth.Provider, now, transientRateLimitRetryAfterWithPolicy(now, retryAfter, disableCooling, seconds), seconds)
 		ownAuthNonQuotaDeadline = next
 		if isForceAuth {
 			ownAuthForceDeadline = next
@@ -6414,7 +6432,7 @@ func applyAuthFailureWithPolicy(auth *Auth, resultErr *Error, retryAfter *time.D
 			} else if auth.StatusMessage == "" {
 				auth.StatusMessage = "request failed"
 			}
-			auth.NextRetryAfter = transientRetryDeadline(now, transientRetry, disableCooling, seconds)
+			auth.NextRetryAfter = codexTransientDeadline(auth.Provider, now, transientRetryDeadline(now, transientRetry, disableCooling, seconds), seconds)
 			auth.Unavailable = !auth.NextRetryAfter.IsZero()
 		}
 	}

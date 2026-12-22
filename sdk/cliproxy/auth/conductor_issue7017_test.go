@@ -84,8 +84,8 @@ func TestIssue7017MarkResultTurnRateLimitCoolsModelWithoutQuota(t *testing.T) {
 	if !state.Unavailable {
 		t.Fatal("reporting model must be unavailable during the capacity cooldown")
 	}
-	if state.NextRetryAfter.Before(before.Add(250*time.Second)) || state.NextRetryAfter.After(before.Add(280*time.Second)) {
-		t.Fatalf("NextRetryAfter = %v, want ~256s after start (upstream Retry-After)", state.NextRetryAfter)
+	if state.NextRetryAfter.Before(before.Add(250*time.Second)) || state.NextRetryAfter.After(before.Add(290*time.Second)) {
+		t.Fatalf("NextRetryAfter = %v, want 256s after start (upstream Retry-After) plus 5-10%% of jitter", state.NextRetryAfter)
 	}
 	if state.Quota.Exceeded || state.Quota.Reason == "quota" {
 		t.Fatalf("turn rate limit must not be stored as quota, got %+v", state.Quota)
